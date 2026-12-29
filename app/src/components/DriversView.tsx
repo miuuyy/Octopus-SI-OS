@@ -44,6 +44,8 @@ import { Glyph, type GlyphName } from "./IconGlyphs";
 import { OctopusLoadingState } from "./OctopusLoadingLogo";
 import { PackageInstallReviewDialog } from "./applications/PackageInstallReviewDialog";
 import { useAppErrorToast } from "../toasts";
+import { useTranslate, type Translate } from "../i18n/I18nProvider";
+import { driverCopy } from "../driverCopy";
 
 type DriverProjectState = {
   ee_id: string;
@@ -146,6 +148,7 @@ export function DriversView({
   accessProfile: OctopusClientAccessProfile;
   searchFocusTick: number;
 }) {
+  const t = useTranslate();
   const generation = useProjectionStructureGeneration();
   const browseSearchRef = useRef<HTMLInputElement>(null);
   const manageSearchRef = useRef<HTMLInputElement>(null);
@@ -447,7 +450,7 @@ export function DriversView({
     }
     const transport = window.octopusTransport;
     if (!transport) {
-      setError("Folder selection is unavailable.");
+      setError(t("drivers.setup.folderSelectionUnavailable"));
       return;
     }
     const selectionKey = `${eeId}:${slot}`;
@@ -662,7 +665,7 @@ export function DriversView({
   }
 
   if (!hasProjectionBridge()) return (
-    <OcEmptyState className="h-full" detail="Start Octopus to browse and manage local driver packages." glyph="warning" title="Drivers are unavailable" />
+    <OcEmptyState className="h-full" detail={t("drivers.catalog.unavailableDetail")} glyph="warning" title={t("drivers.catalog.unavailableTitle")} />
   );
 
   return (
@@ -676,17 +679,17 @@ export function DriversView({
         review={installReview ? {
           logo: <DriverVisual driver={installReview} size="detail" />,
           name: installReview.name,
-          note: "After installation, choose where it is available.",
+          note: t("drivers.catalog.installReviewNote"),
           packages: installReview.install_packages ?? [],
         } : null}
       />
-      <OcDialog open={Boolean(addingPreset)} busy={presetSaving} onClose={() => setAddingPreset(null)} ariaLabel="Add Agent preset" panelClassName="max-w-md">
-        <div className="flex flex-col gap-4 p-5"><h2 className="text-lg font-medium">Add {addingPreset?.preset.name} Agent</h2>
-          <OcSelect label="Project" value={presetProject} placeholder="Choose a Project" options={projects.filter((project) => addingPreset?.preset.project_ee_ids.includes(project.ee_id)).map((project) => ({ value: project.ee_id, label: project.name }))} onChange={setPresetProject} />
-          <OcSelect label="Provider" value={presetProvider} placeholder="Choose a provider" options={presetProviders.map((provider) => ({ value: provider.id, label: provider.label }))} onChange={(value) => { setPresetProvider(value); setPresetEffort(presetProviders.find((provider) => provider.id === value)?.reasoningEffort ?? ""); }} />
-          <p className="text-sm text-token-text-secondary">Current model: {selectedPresetModel?.displayName ?? "Unavailable"}. Each new task has its own model selection.</p>
-          {selectedPresetModel?.supportedReasoningEfforts.length ? <OcSelect label="Reasoning" value={presetEffort} options={selectedPresetModel.supportedReasoningEfforts.map((effort) => ({ value: effort, label: effort }))} onChange={setPresetEffort} /> : null}
-          <OcDialogFooter><OcButton variant="secondary" onClick={() => setAddingPreset(null)} disabled={presetSaving}>Cancel</OcButton><OcButton disabled={presetSaving || !presetProject || !selectedPresetModel} onClick={() => void addAgentPreset()}>Add Agent</OcButton></OcDialogFooter>
+      <OcDialog open={Boolean(addingPreset)} busy={presetSaving} onClose={() => setAddingPreset(null)} ariaLabel={t("drivers.preset.aria")} panelClassName="max-w-md">
+        <div className="flex flex-col gap-4 p-5"><h2 className="text-lg font-medium">{t("drivers.preset.title", { name: addingPreset?.preset.name ?? "" })}</h2>
+          <OcSelect label={t("drivers.preset.project")} value={presetProject} placeholder={t("drivers.preset.chooseProject")} options={projects.filter((project) => addingPreset?.preset.project_ee_ids.includes(project.ee_id)).map((project) => ({ value: project.ee_id, label: project.name }))} onChange={setPresetProject} />
+          <OcSelect label={t("drivers.preset.provider")} value={presetProvider} placeholder={t("drivers.preset.chooseProvider")} options={presetProviders.map((provider) => ({ value: provider.id, label: provider.label }))} onChange={(value) => { setPresetProvider(value); setPresetEffort(presetProviders.find((provider) => provider.id === value)?.reasoningEffort ?? ""); }} />
+          <p className="text-sm text-token-text-secondary">{t("drivers.preset.currentModel", { model: selectedPresetModel?.displayName ?? t("drivers.preset.unavailable") })}</p>
+          {selectedPresetModel?.supportedReasoningEfforts.length ? <OcSelect label={t("drivers.preset.reasoning")} value={presetEffort} options={selectedPresetModel.supportedReasoningEfforts.map((effort) => ({ value: effort, label: effort }))} onChange={setPresetEffort} /> : null}
+          <OcDialogFooter><OcButton variant="secondary" onClick={() => setAddingPreset(null)} disabled={presetSaving}>{t("drivers.shared.cancel")}</OcButton><OcButton disabled={presetSaving || !presetProject || !selectedPresetModel} onClick={() => void addAgentPreset()}>{t("drivers.preset.add")}</OcButton></OcDialogFooter>
         </div>
       </OcDialog>
       <div className="relative h-full min-h-0">
@@ -826,32 +829,33 @@ function DriverBrowseView({
   surfaceRef: RefObject<HTMLElement | null>;
   visible: DriverRecord[];
 }) {
-  if (!loaded) return <OctopusLoadingState className="surface-content-loading-state" label="Loading drivers" />;
+  const t = useTranslate();
+  if (!loaded) return <OctopusLoadingState className="surface-content-loading-state" label={t("drivers.catalog.loading")} />;
   return (
     <section className="flex h-full min-h-0 flex-col text-base select-none" ref={surfaceRef}>
       <header className="surface-titlebar-spacer draggable flex h-toolbar shrink-0 items-center justify-between gap-2 px-panel">
-        <span className="no-drag flex min-w-0 items-center rounded-lg px-2 py-1 text-sm text-token-foreground">Drivers</span>
-        <OcIconButton className="no-drag" glyph="settings" id="drivers-browse-manage" label="Manage installed drivers" onClick={onManage} size="sm" variant="ghost" />
+        <span className="no-drag flex min-w-0 items-center rounded-lg px-2 py-1 text-sm text-token-foreground">{t("drivers.catalog.title")}</span>
+        <OcIconButton className="no-drag" glyph="settings" id="drivers-browse-manage" label={t("drivers.catalog.manage")} onClick={onManage} size="sm" variant="ghost" />
       </header>
       <div className="plugins-surface-scroll relative h-full min-h-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]" ref={scrollRef}>
         <div className="flex min-h-full w-full flex-col">
           <div className="mx-auto w-full max-w-[var(--thread-content-max-width)] px-panel pt-panel">
             <div className="flex items-start justify-between gap-4 px-2">
               <div className="flex min-w-0 flex-col gap-2">
-                <h1 className="heading-xl font-normal text-default">Drivers</h1>
-                <div className="text-lg leading-6 text-secondary">Add local environments for files, terminals, browsers, and other systems</div>
+                <h1 className="heading-xl font-normal text-default">{t("drivers.catalog.title")}</h1>
+                <div className="text-lg leading-6 text-secondary">{t("drivers.catalog.description")}</div>
               </div>
             </div>
           </div>
-          <DriverCatalogSearch id="drivers-page-search" inputRef={searchRef} onChange={onQueryChange} onKeyDown={onSearchKeyDown} placeholder="Search drivers" value={query} />
+          <DriverCatalogSearch id="drivers-page-search" inputRef={searchRef} onChange={onQueryChange} onKeyDown={onSearchKeyDown} placeholder={t("drivers.catalog.search")} value={query} />
           <div className="mx-auto flex min-h-0 w-full max-w-[var(--thread-content-max-width)] flex-1 flex-col gap-8 px-panel pt-5 pb-panel">
             {loaded && error && drivers.length ? <DriverProjectionIssue detail={error} /> : null}
             {error && drivers.length === 0 ? (
-              <OcEmptyState detail={error} glyph="warning" size="compact" title="Drivers could not be loaded" tone="danger" />
+              <OcEmptyState detail={error} glyph="warning" size="compact" title={t("drivers.shared.loadFailed")} tone="danger" />
             ) : drivers.length === 0 ? (
-              <OcEmptyState detail="No verified local source or installed Worker Environment kind package is available." glyph="terminal" size="compact" title="No driver packages found" />
+              <OcEmptyState detail={t("drivers.catalog.emptyDetail")} glyph="terminal" size="compact" title={t("drivers.catalog.emptyTitle")} />
             ) : visible.length === 0 ? (
-              <OcEmptyState glyph="search" size="compact" title="No drivers found" />
+              <OcEmptyState glyph="search" size="compact" title={t("drivers.catalog.noResults")} />
             ) : (
               <>
                 {installed.length ? (
@@ -859,8 +863,9 @@ function DriverBrowseView({
                     getItemKey={driverKey}
                     getItemLabel={driverName}
                     items={installed}
-                    manageLabel="Manage installed drivers"
+                    manageLabel={t("drivers.catalog.manage")}
                     onManage={onManage}
+                    title={t("drivers.manage.sectionTitle")}
                     onOpen={(driver) => onOpen(driver.name, "rail")}
                     renderIcon={(driver, size) => <Glyph name={driverGlyph(driver)} size={size === "tile" ? 18 : 8} />}
                   />
@@ -888,7 +893,7 @@ function DriverBrowseView({
                   renderItemPreview={(driver) => <Glyph name={driverGlyph(driver)} size={8} />}
                   resetKey={`browse:${query}`}
                   showCount={Boolean(query.trim())}
-                  title="Driver catalog"
+                  title={t("drivers.catalog.sectionTitle")}
                   visibleItemLimit={6}
                 />
               </>
@@ -943,32 +948,33 @@ function DriverManageView({
   scrollRef: RefObject<HTMLDivElement | null>;
   visible: DriverRecord[];
 }) {
-  if (!loaded) return <OctopusLoadingState className="surface-content-loading-state" label="Loading installed drivers" />;
+  const t = useTranslate();
+  if (!loaded) return <OctopusLoadingState className="surface-content-loading-state" label={t("drivers.manage.loading")} />;
   return (
     <section className="flex h-full min-h-0 flex-col text-base select-none">
       <header className="surface-titlebar-spacer flex h-toolbar shrink-0 items-center px-panel">
         <button className="no-drag cursor-interaction flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-sm text-token-text-secondary hover:bg-token-list-hover-background hover:text-token-foreground focus:outline-none" onClick={onBack} type="button">
-          <span>Drivers</span><span className="text-token-input-placeholder-foreground">/</span><span className="text-token-foreground">Manage</span>
+          <span>{t("drivers.catalog.title")}</span><span className="text-token-input-placeholder-foreground">/</span><span className="text-token-foreground">{t("drivers.manage.breadcrumb")}</span>
         </button>
       </header>
       <div className="plugins-surface-scroll relative h-full min-h-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]" ref={scrollRef}>
         <div className="flex min-h-full w-full flex-col">
           <div className="mx-auto w-full max-w-[var(--thread-content-max-width)] px-panel pt-panel">
             <div className="flex min-w-0 flex-col gap-2 px-2">
-              <h1 className="heading-xl font-normal text-default">Manage drivers</h1>
-              <div className="text-lg leading-6 text-secondary">Review setup or remove driver packages already installed in Octopus Home</div>
+              <h1 className="heading-xl font-normal text-default">{t("drivers.manage.title")}</h1>
+              <div className="text-lg leading-6 text-secondary">{t("drivers.manage.description")}</div>
             </div>
           </div>
-          <DriverCatalogSearch id="drivers-manage-search" inputRef={searchRef} onChange={onQueryChange} onKeyDown={onSearchKeyDown} placeholder="Search installed drivers" value={query} />
+          <DriverCatalogSearch id="drivers-manage-search" inputRef={searchRef} onChange={onQueryChange} onKeyDown={onSearchKeyDown} placeholder={t("drivers.manage.search")} value={query} />
           <div className="mx-auto flex min-h-0 w-full max-w-[var(--thread-content-max-width)] flex-1 flex-col gap-8 px-panel pt-5 pb-panel">
             {loaded && error && drivers.length ? <DriverProjectionIssue detail={error} /> : null}
             {error && drivers.length === 0 ? (
-              <OcEmptyState detail={error} glyph="warning" size="compact" title="Drivers could not be loaded" tone="danger" />
+              <OcEmptyState detail={error} glyph="warning" size="compact" title={t("drivers.shared.loadFailed")} tone="danger" />
             ) : visible.length === 0 ? (
               <OcEmptyState
                 glyph={query ? "search" : "terminal"}
                 size="compact"
-                title={query && installed.length ? "No installed drivers found" : "No drivers installed"}
+                title={query && installed.length ? t("drivers.manage.noInstalledDrivers") : t("drivers.manage.noneInstalled")}
               />
             ) : (
               <div className="[&_.oc-catalog-grid]:!grid-cols-1">
@@ -995,7 +1001,7 @@ function DriverManageView({
                   renderItemPreview={(driver) => <Glyph name={driverGlyph(driver)} size={8} />}
                   resetKey={`manage:${query}`}
                   showCount
-                  title="Installed"
+                  title={t("drivers.manage.sectionTitle")}
                   visibleItemLimit={12}
                 />
               </div>
@@ -1038,6 +1044,7 @@ function DriverCard({ accessProfile, driver, highlighted, lifecycle, onFocus, on
   setRef: (node: HTMLDivElement | null) => void;
   view: DriverCatalogView;
 }) {
+  const t = useTranslate();
   const busy = driverLifecycleBusy(lifecycle);
   return (
     <div
@@ -1059,8 +1066,8 @@ function DriverCard({ accessProfile, driver, highlighted, lifecycle, onFocus, on
       >
         <DriverVisual driver={driver} size={view === "browse" ? "browse" : "card"} />
         <span className={cx("flex min-w-0 flex-1 flex-col justify-center", view === "browse" ? "gap-px" : "gap-0.5")}>
-          <span className="block truncate font-medium text-default">{driverName(driver)}</span>
-          <span className="block line-clamp-1 text-sm leading-relaxed text-text-description">{driverSummary(driver)}</span>
+          <span className="block truncate font-medium text-default">{driverDisplayName(driver, t)}</span>
+          <span className="block line-clamp-1 text-sm leading-relaxed text-text-description">{driverSummary(driver, t)}</span>
           <DriverCardMeta driver={driver} />
         </span>
       </button>
@@ -1076,10 +1083,10 @@ function DriverCard({ accessProfile, driver, highlighted, lifecycle, onFocus, on
                 onInstall();
               }}
               size="xs"
-              title={driverInstallTitle(driver, accessProfile)}
+              title={driverInstallTitle(driver, accessProfile, t)}
               variant="secondary"
             >
-              {lifecycle?.phase === "failed" && lifecycle.operation === "install" ? "Retry" : "Install"}
+              {lifecycle?.phase === "failed" && lifecycle.operation === "install" ? t("drivers.shared.retry") : t("drivers.shared.install")}
             </OcButton>
           </OcAnimatedActionSlot>
         ) : driver.installed && onSetup ? (
@@ -1087,15 +1094,15 @@ function DriverCard({ accessProfile, driver, highlighted, lifecycle, onFocus, on
             <OcButton onClick={(event) => {
               event.stopPropagation();
               onSetup();
-            }} size="xs" variant="ghost">{driverAvailableScopeCount(driver) ? "Manage" : "Set up"}</OcButton>
-            {onRemove ? <OcIconButton disabled={accessProfile !== "live" || driver.removal_allowed !== true} glyph="trash" label={`Remove ${driverName(driver)}`} onClick={(event) => {
+            }} size="xs" variant="ghost">{driverAvailableScopeCount(driver) ? t("drivers.shared.manage") : t("drivers.shared.setUp")}</OcButton>
+            {onRemove ? <OcIconButton disabled={accessProfile !== "live" || driver.removal_allowed !== true} glyph="trash" label={t("drivers.shared.removeNamed", { name: driverDisplayName(driver, t) })} onClick={(event) => {
               event.stopPropagation();
               onRemove();
-            }} size="xs" title={driverRemovalTitle(driver, accessProfile)} variant="ghost" /> : null}
+            }} size="xs" title={driverRemovalTitle(driver, accessProfile, t)} variant="ghost" /> : null}
           </div>
         ) : null}
         {lifecycle?.phase === "failed" ? (
-          <span className="max-w-48 truncate text-xs text-token-error-foreground" title={lifecycle.error}>{lifecycle.operation === "install" ? "Install failed" : "Remove failed"}</span>
+          <span className="max-w-48 truncate text-xs text-token-error-foreground" title={lifecycle.error}>{lifecycle.operation === "install" ? t("drivers.shared.installFailed") : t("drivers.shared.removeFailed")}</span>
         ) : null}
       </div>
     </div>
@@ -1103,68 +1110,72 @@ function DriverCard({ accessProfile, driver, highlighted, lifecycle, onFocus, on
 }
 
 function DriverStateStatuses({ driver }: { driver: DriverRecord }) {
+  const t = useTranslate();
   const activeInstances = driver.active_instances.length;
-  const status = driverPrimaryStatus(driver);
+  const status = driverPrimaryStatus(driver, t);
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-1">
       <OcStatus label={status.label} tone={status.tone} />
-      {activeInstances ? <OcStatus label={`In use · ${activeInstances}`} tone="success" /> : null}
+      {activeInstances ? <OcStatus label={t("drivers.shared.inUse", { count: activeInstances })} tone="success" /> : null}
     </span>
   );
 }
 
 function DriverCardMeta({ driver }: { driver: DriverRecord }) {
-  const status = driverPrimaryStatus(driver);
+  const t = useTranslate();
+  const status = driverPrimaryStatus(driver, t);
   const availableHome = driver.project_states.some((state) => state.is_root && state.policy_allowed);
   const availableProjects = driverAvailableProjectCount(driver);
   const activeInstances = driver.active_instances.length;
   const scope = [
-    availableHome ? "Home" : "",
-    availableProjects ? `${availableProjects} project${availableProjects === 1 ? "" : "s"}` : "",
+    availableHome ? t("drivers.shared.home") : "",
+    availableProjects ? t(availableProjects === 1 ? "drivers.shared.scopeProjects_one" : "drivers.shared.scopeProjects_other", { count: availableProjects }) : "",
   ].filter(Boolean).join(" + ");
   return (
     <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-4 text-token-description-foreground">
       <OcStatus className="shrink-0" label={status.label} tone={status.tone} />
       {scope ? <><span aria-hidden="true">·</span><span className="truncate">{scope}</span></> : null}
-      {activeInstances ? <><span aria-hidden="true">·</span><span className="truncate text-token-charts-green">In use {activeInstances}</span></> : null}
+      {activeInstances ? <><span aria-hidden="true">·</span><span className="truncate text-token-charts-green">{t("drivers.shared.inUseCount", { count: activeInstances })}</span></> : null}
     </span>
   );
 }
 
-function driverPrimaryStatus(driver: DriverRecord): { label: string; tone: "neutral" | "success" | "warning" | "danger" } {
+function driverPrimaryStatus(driver: DriverRecord, t: Translate): { label: string; tone: "neutral" | "success" | "warning" | "danger" } {
   const materializationIncomplete = !driver.installed && (
     driver.materialized === true
     || driver.partially_materialized === true
     || driver.receipt_state === "stale"
   );
-  if (materializationIncomplete) return { label: "Needs repair", tone: "danger" };
-  if (driver.installed && !driverAvailableScopeCount(driver)) return { label: "Not enabled", tone: "neutral" };
-  if (driver.installed) return { label: "Enabled", tone: "success" };
-  if (driver.source_available === true) return { label: "Not installed", tone: "neutral" };
-  return { label: "Unavailable", tone: "danger" };
+  if (materializationIncomplete) return { label: t("drivers.shared.needsRepair"), tone: "danger" };
+  if (driver.installed && !driverAvailableScopeCount(driver)) return { label: t("drivers.shared.notEnabled"), tone: "neutral" };
+  if (driver.installed) return { label: t("drivers.shared.enabled"), tone: "success" };
+  if (driver.source_available === true) return { label: t("drivers.shared.notInstalled"), tone: "neutral" };
+  return { label: t("drivers.shared.unavailable"), tone: "danger" };
 }
 
 function DriverLifecycleProgress({ operation }: { operation: DriverLifecycleOperation }) {
+  const t = useTranslate();
   const label = operation.operation === "install"
     ? operation.phase === "preflight" || operation.phase === "verifying"
-      ? "Checking"
+      ? t("drivers.lifecycle.checking")
       : operation.phase === "copying"
-        ? "Copying"
+        ? t("drivers.lifecycle.copying")
         : operation.phase === "finalizing" || operation.phase === "complete"
-          ? "Finishing"
-          : "Installing"
+          ? t("drivers.lifecycle.finishing")
+          : t("drivers.lifecycle.installing")
     : operation.phase === "preflight" || operation.phase === "verifying"
-      ? "Checking"
+      ? t("drivers.lifecycle.checking")
       : operation.phase === "finalizing" || operation.phase === "complete"
-        ? "Finishing"
-        : "Removing";
-  return <OcInlineProgress label={label} progressLabel={`${label} ${titleCase(operation.operation)}`} showValue value={operation.percent} />;
+        ? t("drivers.lifecycle.finishing")
+        : t("drivers.lifecycle.removing");
+  return <OcInlineProgress label={label} progressLabel={t("drivers.lifecycle.progress", { label, operation: t(operation.operation === "install" ? "drivers.shared.install" : "drivers.shared.remove") })} showValue value={operation.percent} />;
 }
 
 function DriverProjectionIssue({ detail }: { detail: string }) {
+  const t = useTranslate();
   return (
     <div className="rounded-xl border border-token-error-foreground/25 bg-token-error-background px-4 py-3 text-sm text-token-error-foreground" role="alert">
-      <div className="font-medium">Some driver package information could not be loaded</div>
+      <div className="font-medium">{t("drivers.shared.projectionIssue")}</div>
       <div className="mt-1 whitespace-pre-wrap text-xs opacity-90">{detail}</div>
     </div>
   );
@@ -1184,6 +1195,7 @@ function DriverDetail({ accessProfile, backButtonRef, driver, lifecycle, onBack,
   returnView: DriverCatalogView;
   rootEeId: string;
 }) {
+  const t = useTranslate();
   const projectById = new Map(projects.map((project) => [project.ee_id, project]));
   const availableScopes = driver.project_states.filter((state) => state.policy_allowed);
   const availableHome = availableScopes.some((state) => state.is_root);
@@ -1194,7 +1206,7 @@ function DriverDetail({ accessProfile, backButtonRef, driver, lifecycle, onBack,
     <section className="flex h-full min-h-0 flex-col text-base select-none">
       <header className="surface-titlebar-spacer flex h-toolbar shrink-0 items-center px-panel">
         <button className="no-drag cursor-interaction flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-sm text-secondary hover:bg-primary-ghost-hover hover:text-default focus:outline-none" onClick={onBack} ref={backButtonRef} type="button">
-          <span>{returnView === "manage" ? "Manage drivers" : "Drivers"}</span><span className="text-tertiary">/</span><span className="truncate text-default">{driverName(driver)}</span>
+          <span>{returnView === "manage" ? t("drivers.manage.title") : t("drivers.catalog.title")}</span><span className="text-tertiary">/</span><span className="truncate text-default">{driverDisplayName(driver, t)}</span>
         </button>
       </header>
       <div className="plugins-surface-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]">
@@ -1204,16 +1216,16 @@ function DriverDetail({ accessProfile, backButtonRef, driver, lifecycle, onBack,
               <DriverVisual driver={driver} size="detail" />
               <div className="flex min-w-0 flex-wrap items-start justify-between gap-4">
                 <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1.5">
-                  <h1 className="heading-base min-w-0 break-words text-default electron:heading-lg">{driverName(driver)}</h1>
-                  <div className="text-base text-secondary">{driverSummary(driver)}</div>
+                  <h1 className="heading-base min-w-0 break-words text-default electron:heading-lg">{driverDisplayName(driver, t)}</h1>
+                  <div className="text-base text-secondary">{driverSummary(driver, t)}</div>
                   <DriverStateStatuses driver={driver} />
                 </div>
                 <div className="flex max-w-full shrink-0 items-center gap-2">
                   {busy && lifecycle ? <DriverLifecycleProgress operation={lifecycle} /> : null}
                   {driver.installed ? (
                     <>
-                      <OcButton disabled={Boolean(busy) || accessProfile !== "live" || driver.removal_allowed !== true} onClick={onRemove} size="sm" title={driverRemovalTitle(driver, accessProfile)} tone="danger" variant="ghost">Remove</OcButton>
-                      <OcButton disabled={Boolean(busy)} onClick={onSetup} size="sm" variant={availableScopes.length ? "secondary" : "primary"}>{availableScopes.length ? "Manage setup" : "Set up"}</OcButton>
+                      <OcButton disabled={Boolean(busy) || accessProfile !== "live" || driver.removal_allowed !== true} onClick={onRemove} size="sm" title={driverRemovalTitle(driver, accessProfile, t)} tone="danger" variant="ghost">{t("drivers.shared.remove")}</OcButton>
+                      <OcButton disabled={Boolean(busy)} onClick={onSetup} size="sm" variant={availableScopes.length ? "secondary" : "primary"}>{availableScopes.length ? t("drivers.shared.manageSetup") : t("drivers.shared.setUp")}</OcButton>
                     </>
                   ) : (
                     <OcButton
@@ -1221,10 +1233,10 @@ function DriverDetail({ accessProfile, backButtonRef, driver, lifecycle, onBack,
                       leadingIcon={busy ? undefined : "download"}
                       onClick={onInstall}
                       size="sm"
-                      title={driverInstallTitle(driver, accessProfile)}
+                      title={driverInstallTitle(driver, accessProfile, t)}
                       variant="primary"
                     >
-                      {lifecycle?.phase === "failed" ? "Retry install" : "Install"}
+                      {lifecycle?.phase === "failed" ? t("drivers.shared.retryInstall") : t("drivers.shared.install")}
                     </OcButton>
                   )}
                 </div>
@@ -1232,42 +1244,42 @@ function DriverDetail({ accessProfile, backButtonRef, driver, lifecycle, onBack,
             </header>
             {lifecycle?.phase === "failed" ? (
               <div className="mx-[var(--detail-page-inline-inset,0px)] rounded-xl border border-token-error-foreground/25 bg-token-error-background px-4 py-3 text-sm text-token-error-foreground" role="alert">
-                <div className="font-medium">{lifecycle.operation === "install" ? "Installation failed" : "Removal failed"}</div>
+                <div className="font-medium">{lifecycle.operation === "install" ? t("drivers.shared.installationFailed") : t("drivers.shared.removalFailed")}</div>
                 <div className="mt-1 whitespace-pre-wrap text-xs opacity-90">{lifecycle.error}</div>
               </div>
             ) : null}
-            <DriverDetailSection title="Setup">
-              <DriverDetailRow label="Package" value={driver.installed
-                ? "Installed in Octopus Home."
+            <DriverDetailSection title={t("drivers.detail.setup")}>
+              <DriverDetailRow label={t("drivers.detail.package")} value={driver.installed
+                ? t("drivers.detail.packageInstalled")
                 : driver.materialized || driver.partially_materialized
-                  ? "Driver files were found, but Octopus could not verify one complete installation."
+                  ? t("drivers.detail.packageUnverified")
                   : driver.source_available === true
-                    ? "Not installed. Installing adds it to no project until you enable it."
-                    : "This build ships no package for it."} />
-              <DriverDetailRow label="Enabled in Home" value={availableHome ? "Yes" : "No"} />
-              <DriverDetailRow label="Enabled in projects" value={availableProjects.length ? availableProjects.map((state) => driverProjectLabel(projectById.get(state.ee_id), state.ee_id, rootEeId)).join(", ") : "Not enabled in any project yet."} />
-              <DriverDetailRow label="Default for new tasks" value={defaultProjects.length ? defaultProjects.map((state) => driverProjectLabel(projectById.get(state.ee_id), state.ee_id, rootEeId)).join(", ") : "Not selected by default in any project."} />
-              {driver.materialized || driver.partially_materialized ? driver.receipt_state === "valid" ? null : <DriverDetailRow label="Install receipt" value={driverReceiptDetail(driver)} /> : null}
-              {driver.installed && (driver.removal_block_reason || driver.removal_allowed === undefined) ? <DriverDetailRow label="Removal" value={driver.removal_block_reason || "Removal availability is not reported by this projection."} /> : null}
+                    ? t("drivers.detail.packageNotInstalled")
+                    : t("drivers.detail.packageMissing")} />
+              <DriverDetailRow label={t("drivers.detail.enabledInHome")} value={availableHome ? t("drivers.detail.yes") : t("drivers.detail.no")} />
+              <DriverDetailRow label={t("drivers.detail.enabledInProjects")} value={availableProjects.length ? availableProjects.map((state) => driverProjectLabel(projectById.get(state.ee_id), state.ee_id, rootEeId, t)).join(", ") : t("drivers.detail.notEnabledAnyProject")} />
+              <DriverDetailRow label={t("drivers.detail.defaultForNewTasks")} value={defaultProjects.length ? defaultProjects.map((state) => driverProjectLabel(projectById.get(state.ee_id), state.ee_id, rootEeId, t)).join(", ") : t("drivers.detail.notDefaultAnyProject")} />
+              {driver.materialized || driver.partially_materialized ? driver.receipt_state === "valid" ? null : <DriverDetailRow label={t("drivers.detail.installReceipt")} value={driverReceiptDetail(driver, t)} /> : null}
+              {driver.installed && (driver.removal_block_reason || driver.removal_allowed === undefined) ? <DriverDetailRow label={t("drivers.detail.removal")} value={driver.removal_block_reason || t("drivers.shared.removalNotReported")} /> : null}
             </DriverDetailSection>
-            {driver.agent_presets?.length ? <DriverDetailSection title="Agent presets">
-              {driver.agent_presets.map((preset) => <OcButton key={`${preset.pack_id}:${preset.id}`} disabled={accessProfile !== "live" || !driver.installed || !preset.project_ee_ids.length} onClick={() => onAddPreset(preset)} variant="secondary">Add {preset.name} Agent</OcButton>)}
+            {driver.agent_presets?.length ? <DriverDetailSection title={t("drivers.detail.agentPresets")}>
+              {driver.agent_presets.map((preset) => <OcButton key={`${preset.pack_id}:${preset.id}`} disabled={accessProfile !== "live" || !driver.installed || !preset.project_ee_ids.length} onClick={() => onAddPreset(preset)} variant="secondary">{t("drivers.detail.addAgent", { name: preset.name })}</OcButton>)}
             </DriverDetailSection> : null}
-            <DriverDetailSection title="Activity">
+            <DriverDetailSection title={t("drivers.detail.activity")}>
               {driver.active_instances.length ? driver.active_instances.map((instance, index) => (
                 <DriverDetailRow
                   key={driverInstanceKey(instance, index)}
-                  label={driverInstanceLabel(instance, index)}
-                  value={driverInstanceDetail(instance)}
+                  label={driverInstanceLabel(instance, index, t)}
+                  value={driverInstanceDetail(instance, t)}
                 />
-              )) : <DriverDetailRow label="Current use" value="No task is using this driver right now." />}
+              )) : <DriverDetailRow label={t("drivers.detail.currentUse")} value={t("drivers.detail.noTaskUsing")} />}
             </DriverDetailSection>
-            <DriverDetailSection title="Project setup">
+            <DriverDetailSection title={t("drivers.detail.projectSetup")}>
               {driver.project_states.map((state) => (
-                <DriverDetailRow key={state.ee_id} label={driverProjectLabel(projectById.get(state.ee_id), state.ee_id, rootEeId)} value={state.policy_allowed ? state.selected_by_default ? "Available · included in new tasks" : "Available" : state.ceiling_allowed ? "Not available" : "Not supported here"} />
+                <DriverDetailRow key={state.ee_id} label={driverProjectLabel(projectById.get(state.ee_id), state.ee_id, rootEeId, t)} value={state.policy_allowed ? state.selected_by_default ? t("drivers.detail.availableIncluded") : t("drivers.detail.available") : state.ceiling_allowed ? t("drivers.detail.notAvailable") : t("drivers.detail.notSupported")} />
               ))}
             </DriverDetailSection>
-            <DriverDetailSection title="Capabilities">
+            <DriverDetailSection title={t("drivers.detail.capabilities")}>
               <div className="mt-3 flex flex-wrap gap-2 px-2">
                 {driver.capabilities.map((capability) => <span className="rounded-full border border-token-border/40 px-2 py-1 text-sm text-token-description-foreground" key={capability}>{titleCase(capability)}</span>)}
               </div>
@@ -1287,19 +1299,20 @@ function DriverRemovalDialog({ accessProfile, driver, lifecycle, onCancel, onCon
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const t = useTranslate();
   const busy = driverLifecycleBusy(lifecycle);
   return (
-    <OcDialog ariaLabel={driver ? `Remove ${driver.name}` : "Remove driver"} busy={Boolean(busy)} onClose={onCancel} open={Boolean(driver)} panelClassName="max-w-md">
+    <OcDialog ariaLabel={driver ? t("drivers.shared.removeNamed", { name: driver.name }) : t("drivers.remove.aria")} busy={Boolean(busy)} onClose={onCancel} open={Boolean(driver)} panelClassName="max-w-md">
       {driver ? (
         <>
           <div className="px-6 pt-8 pb-6">
-            <h2 className="heading-base text-token-foreground electron:heading-lg">Remove {driverName(driver)}?</h2>
-            <p className="mt-2 text-sm leading-5 text-token-text-secondary">This removes the Driver and its package-owned tools from the active registry. Project access must already be removed, and no worker environment may still be active.</p>
-            {driver.removal_block_reason || driver.removal_allowed !== true ? <div className="mt-4 rounded-xl border border-token-charts-orange/25 bg-token-charts-orange/10 px-3 py-2 text-sm text-token-charts-orange">{driver.removal_block_reason || (driver.removal_allowed === false ? "This driver cannot be removed in its current state." : "Removal availability is not reported by this projection.")}</div> : null}
+            <h2 className="heading-base text-token-foreground electron:heading-lg">{t("drivers.remove.title", { name: driverDisplayName(driver, t) })}</h2>
+            <p className="mt-2 text-sm leading-5 text-token-text-secondary">{t("drivers.remove.description")}</p>
+            {driver.removal_block_reason || driver.removal_allowed !== true ? <div className="mt-4 rounded-xl border border-token-charts-orange/25 bg-token-charts-orange/10 px-3 py-2 text-sm text-token-charts-orange">{driver.removal_block_reason || (driver.removal_allowed === false ? t("drivers.shared.cannotRemove") : t("drivers.shared.removalNotReported"))}</div> : null}
           </div>
           <OcDialogFooter>
-            <OcButton disabled={Boolean(busy)} onClick={onCancel} variant="ghost">Cancel</OcButton>
-            <OcButton disabled={Boolean(busy) || accessProfile !== "live" || driver.removal_allowed !== true} onClick={onConfirm} tone="danger" variant="secondary">{busy && lifecycle ? <DriverLifecycleProgress operation={lifecycle} /> : "Remove"}</OcButton>
+            <OcButton disabled={Boolean(busy)} onClick={onCancel} variant="ghost">{t("drivers.shared.cancel")}</OcButton>
+            <OcButton disabled={Boolean(busy) || accessProfile !== "live" || driver.removal_allowed !== true} onClick={onConfirm} tone="danger" variant="secondary">{busy && lifecycle ? <DriverLifecycleProgress operation={lifecycle} /> : t("drivers.shared.remove")}</OcButton>
           </OcDialogFooter>
         </>
       ) : null}
@@ -1334,19 +1347,20 @@ function DriverSetupDialog({
   saving: boolean;
   selectingFolder: string;
 }) {
+  const t = useTranslate();
   const projectById = new Map(projects.map((project) => [project.ee_id, project]));
   const rootSlots = driver ? driverRootSlots(driver) : [];
   return (
-    <OcDialog ariaLabel={driver ? `Set up ${driver.name}` : "Set up driver"} busy={saving} onClose={onCancel} open={Boolean(driver)} size="xwide">
+    <OcDialog ariaLabel={driver ? t("drivers.setup.ariaNamed", { name: driver.name }) : t("drivers.setup.aria")} busy={saving} onClose={onCancel} open={Boolean(driver)} size="xwide">
       {driver ? (
         <>
         <div className="flex items-start gap-4 px-6 pt-8 pb-6">
           <DriverVisual driver={driver} size="detail" />
           <div className="min-w-0 flex-1">
-            <h2 className="heading-base text-token-foreground electron:heading-lg">Set up {driverName(driver)}</h2>
-            <p className="mt-1 text-sm leading-5 text-token-text-secondary">Choose the projects that may use this driver and provide any folders or machine settings it needs. An environment starts only when a task uses it.</p>
+            <h2 className="heading-base text-token-foreground electron:heading-lg">{t("drivers.setup.title", { name: driverDisplayName(driver, t) })}</h2>
+            <p className="mt-1 text-sm leading-5 text-token-text-secondary">{t("drivers.setup.description")}</p>
           </div>
-          <OcIconButton disabled={saving} glyph="close" label="Close" onClick={onCancel} variant="ghost" />
+          <OcIconButton disabled={saving} glyph="close" label={t("drivers.shared.close")} onClick={onCancel} variant="ghost" />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
           <div className="flex flex-col gap-3">
@@ -1358,11 +1372,11 @@ function DriverSetupDialog({
                   <div className="flex items-center gap-4 px-4 py-3">
                     <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-token-foreground/5 text-token-text-secondary"><Glyph name="project" size={17} /></span>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-token-foreground">{driverProjectLabel(project, state.ee_id, rootEeId)}</div>
-                      <div className="truncate text-xs text-token-description-foreground">{state.ee_id === rootEeId ? "Root life area" : "Project"}</div>
+                      <div className="truncate text-sm font-medium text-token-foreground">{driverProjectLabel(project, state.ee_id, rootEeId, t)}</div>
+                      <div className="truncate text-xs text-token-description-foreground">{state.ee_id === rootEeId ? t("drivers.setup.rootLifeArea") : t("drivers.setup.project")}</div>
                     </div>
-                    <OcSwitch checked={current.available} disabled={saving || (!state.ceiling_allowed && !current.available)} label={state.ceiling_allowed ? "Available" : current.available ? "Remove" : "Not supported here"} onCheckedChange={(available) => onChange({ ...draft, [state.ee_id]: { ...current, available, selected: available ? current.selected : false } })} showLabel />
-                    <OcSwitch checked={current.selected} disabled={saving || !current.available} label="New task default" onCheckedChange={(selected) => onChange({ ...draft, [state.ee_id]: { ...current, selected } })} showLabel />
+                    <OcSwitch checked={current.available} disabled={saving || (!state.ceiling_allowed && !current.available)} label={state.ceiling_allowed ? t("drivers.setup.available") : current.available ? t("drivers.setup.remove") : t("drivers.setup.notSupported")} onCheckedChange={(available) => onChange({ ...draft, [state.ee_id]: { ...current, available, selected: available ? current.selected : false } })} showLabel />
+                    <OcSwitch checked={current.selected} disabled={saving || !current.available} label={t("drivers.setup.newTaskDefault")} onCheckedChange={(selected) => onChange({ ...draft, [state.ee_id]: { ...current, selected } })} showLabel />
                   </div>
                   {current.available && rootSlots.length ? (
                     <div className="grid gap-3 border-t border-token-border/40 bg-token-foreground/[0.015] px-4 py-3 sm:grid-cols-2">
@@ -1380,7 +1394,7 @@ function DriverSetupDialog({
                                   hostSlots: { ...current.hostSlots, [slot]: event.currentTarget.value },
                                 },
                               })}
-                              placeholder={hostRootRefs[slot] || (hostManifestReady ? "No machine default" : "Machine defaults unavailable")}
+                              placeholder={hostRootRefs[slot] || (hostManifestReady ? t("drivers.setup.noMachineDefault") : t("drivers.setup.machineDefaultsUnavailable"))}
                               showLabel
                               value={current.hostSlots[slot] ?? ""}
                             />
@@ -1388,12 +1402,12 @@ function DriverSetupDialog({
                               className="mb-px"
                               disabled={saving || Boolean(selectingFolder)}
                               glyph="folder"
-                              label={`Choose ${titleCase(slot)} folder`}
+                              label={t("drivers.setup.chooseFolder", { slot: titleCase(slot) })}
                               onClick={() => onSelectFolder(state.ee_id, slot)}
                               variant="secondary"
                             />
                           </div>
-                          <div className="mt-1 truncate text-xs text-token-description-foreground" title={driverSlotDefaultDetail(slot, current.hostSlots, hostRootRefs, hostManifestReady)}>{driverSlotDefaultDetail(slot, current.hostSlots, hostRootRefs, hostManifestReady)}</div>
+                          <div className="mt-1 truncate text-xs text-token-description-foreground" title={driverSlotDefaultDetail(slot, current.hostSlots, hostRootRefs, hostManifestReady, t)}>{driverSlotDefaultDetail(slot, current.hostSlots, hostRootRefs, hostManifestReady, t)}</div>
                         </div>
                       ))}
                     </div>
@@ -1404,8 +1418,8 @@ function DriverSetupDialog({
           </div>
         </div>
         <div className="flex min-h-[84px] items-center justify-end gap-2 border-t border-token-border/40 px-6">
-          <OcButton disabled={saving} onClick={onCancel} variant="ghost">Cancel</OcButton>
-          <OcButton disabled={saving} onClick={onSave} variant="primary">{saving ? "Saving…" : "Save setup"}</OcButton>
+          <OcButton disabled={saving} onClick={onCancel} variant="ghost">{t("drivers.shared.cancel")}</OcButton>
+          <OcButton disabled={saving} onClick={onSave} variant="primary">{saving ? t("drivers.shared.saving") : t("drivers.shared.save")}</OcButton>
         </div>
         </>
       ) : null}
@@ -1437,27 +1451,28 @@ function DriverDetailSection({ title, children }: { title: string; children: Rea
 }
 
 function DriverAdvancedDetails({ driver }: { driver: DriverRecord }) {
+  const t = useTranslate();
   return (
     <details className="group/section flex flex-col gap-4 [--sectioned-page-leading-inset:var(--detail-page-inline-inset,0px)]">
       <summary className="flex cursor-interaction list-none items-center justify-between gap-3 border-b border-subtle pe-0.5 pb-2 text-default [padding-inline-start:var(--sectioned-page-leading-inset,0.5rem)] marker:hidden [&::-webkit-details-marker]:hidden">
         <span className="flex min-h-7 items-center gap-1.5 text-lg leading-6 font-medium">
-          Advanced
+          {t("drivers.detail.advanced")}
           <Glyph className="icon-2xs -rotate-90 transition-transform group-open/section:rotate-0 motion-reduce:transition-none" name="chevronDown" size={12} />
         </span>
-        <span className="text-sm text-tertiary">Package details</span>
+        <span className="text-sm text-tertiary">{t("drivers.detail.packageDetails")}</span>
       </summary>
       <div className="flex flex-col gap-1 px-[var(--detail-page-inline-inset,0px)]">
-        <DriverDetailRow label="Kind" value={driver.name} />
-        <DriverDetailRow label="Substrate" value={driver.substrate_family} />
-        <DriverDetailRow label="Door interfaces" value={driver.door_interfaces.join(", ") || "None"} />
-        <DriverDetailRow label="Driver refs" value={driver.door_driver_refs.join(", ") || "None"} />
-        <DriverDetailRow label="Executors" value={driver.supported_executor_kinds.join(", ") || "None"} />
-        <DriverDetailRow label="Tool ids" value={driver.tool_ids.join(", ") || "None"} />
-        <DriverDetailRow label="Network ceiling" value={driver.boundary_defaults.network_ceiling || "unspecified"} />
-        <DriverDetailRow label="Worker consent" value={driver.worker_consent} />
-        <DriverDetailRow label="Instance config" value={driver.instance_config_files.join(", ") || "None"} />
-        <DriverDetailRow label="Release required" value={driver.lifecycle.requires_release ? "Yes" : "No"} />
-        <DriverDetailRow label="Descriptor" value={driver.descriptor_path} />
+        <DriverDetailRow label={t("drivers.detail.kind")} value={driver.name} />
+        <DriverDetailRow label={t("drivers.detail.substrate")} value={driver.substrate_family} />
+        <DriverDetailRow label={t("drivers.detail.doorInterfaces")} value={driver.door_interfaces.join(", ") || t("drivers.detail.none")} />
+        <DriverDetailRow label={t("drivers.detail.driverRefs")} value={driver.door_driver_refs.join(", ") || t("drivers.detail.none")} />
+        <DriverDetailRow label={t("drivers.detail.executors")} value={driver.supported_executor_kinds.join(", ") || t("drivers.detail.none")} />
+        <DriverDetailRow label={t("drivers.detail.toolIds")} value={driver.tool_ids.join(", ") || t("drivers.detail.none")} />
+        <DriverDetailRow label={t("drivers.detail.networkCeiling")} value={driver.boundary_defaults.network_ceiling || t("drivers.detail.unspecified")} />
+        <DriverDetailRow label={t("drivers.detail.workerConsent")} value={driver.worker_consent} />
+        <DriverDetailRow label={t("drivers.detail.instanceConfig")} value={driver.instance_config_files.join(", ") || t("drivers.detail.none")} />
+        <DriverDetailRow label={t("drivers.detail.releaseRequired")} value={driver.lifecycle.requires_release ? t("drivers.detail.yes") : t("drivers.detail.no")} />
+        <DriverDetailRow label={t("drivers.detail.descriptor")} value={driver.descriptor_path} />
       </div>
     </details>
   );
@@ -1492,32 +1507,35 @@ function driverGlyph(driver: DriverRecord): GlyphName {
   return DRIVER_GLYPHS.has(icon) ? icon : "environment";
 }
 
-function driverSummary(driver: DriverRecord): string {
+function driverSummary(driver: DriverRecord, t: Translate): string {
+  const copy = driverCopy(driver.package_id || driver.name);
+  if (copy) return t(copy.description);
   if (driver.description?.trim()) return driver.description.trim();
-  const capabilities = driver.capabilities.slice(0, 3).map(titleCase).join(" · ");
-  return capabilities || `${driver.tool_ids.length} tool${driver.tool_ids.length === 1 ? "" : "s"}`;
+  const capabilities = (driver.capabilities ?? []).slice(0, 3).map(titleCase).join(" · ");
+  const toolCount = driver.tool_ids?.length ?? 0;
+  return capabilities || t(toolCount === 1 ? "drivers.shared.toolCount_one" : "drivers.shared.toolCount_other", { count: toolCount });
 }
 
-function driverInstallTitle(driver: DriverRecord, accessProfile: OctopusClientAccessProfile): string {
-  if (accessProfile !== "live") return "Install drivers from the Administrator profile.";
+function driverInstallTitle(driver: DriverRecord, accessProfile: OctopusClientAccessProfile, t: Translate): string {
+  if (accessProfile !== "live") return t("drivers.shared.installProfile");
   if (driver.install_block_reason) return driver.install_block_reason;
-  if (driver.source_available === true) return `Install ${driverName(driver)}`;
-  if (driver.source_available === false) return "No verified local package source is available.";
-  return "Local package availability is not reported by this projection.";
+  if (driver.source_available === true) return t("drivers.shared.installNamed", { name: driverDisplayName(driver, t) });
+  if (driver.source_available === false) return t("drivers.shared.sourceUnavailable");
+  return t("drivers.shared.sourceNotReported");
 }
 
-function driverRemovalTitle(driver: DriverRecord, accessProfile: OctopusClientAccessProfile): string {
-  if (accessProfile !== "live") return "Remove drivers from the Administrator profile.";
+function driverRemovalTitle(driver: DriverRecord, accessProfile: OctopusClientAccessProfile, t: Translate): string {
+  if (accessProfile !== "live") return t("drivers.shared.removeProfile");
   if (driver.removal_block_reason) return driver.removal_block_reason;
-  if (driver.removal_allowed === true) return `Remove ${driverName(driver)}`;
-  if (driver.removal_allowed === false) return "This driver cannot be removed in its current state.";
-  return "Removal availability is not reported by this projection.";
+  if (driver.removal_allowed === true) return t("drivers.shared.removeNamed", { name: driverDisplayName(driver, t) });
+  if (driver.removal_allowed === false) return t("drivers.shared.cannotRemove");
+  return t("drivers.shared.removalNotReported");
 }
 
-function driverReceiptDetail(driver: DriverRecord): string {
-  if (driver.receipt_state === "valid") return "Valid local install receipt.";
+function driverReceiptDetail(driver: DriverRecord, t: Translate): string {
+  if (driver.receipt_state === "valid") return t("drivers.detail.receiptValid");
   if (driver.receipt_state) return titleCase(driver.receipt_state);
-  return "Install receipt status is not reported by this projection.";
+  return t("drivers.detail.receiptNotReported");
 }
 
 function driverAvailableProjectCount(driver: DriverRecord): number {
@@ -1544,6 +1562,12 @@ function driverName(driver: DriverRecord): string {
   return driver.display_name?.trim() || titleCase(driver.name);
 }
 
+/** Callback-safe display name used where a translator is in scope. */
+function driverDisplayName(driver: DriverRecord, t: Translate): string {
+  const copy = driverCopy(driver.package_id || driver.name);
+  return copy ? t(copy.name) : driverName(driver);
+}
+
 function driverOpenButtonId(view: DriverCatalogView, name: string): string {
   return `drivers-${view}-open-${name}`;
 }
@@ -1557,12 +1581,12 @@ function scheduleFocus(focus: () => void) {
   window.requestAnimationFrame(() => window.requestAnimationFrame(focus));
 }
 
-function driverSlotDefaultDetail(slot: string, overrides: Record<string, string>, defaults: Record<string, string>, ready: boolean): string {
+function driverSlotDefaultDetail(slot: string, overrides: Record<string, string>, defaults: Record<string, string>, ready: boolean, t: Translate): string {
   const machineDefault = defaults[slot];
-  if (overrides[slot] && machineDefault) return `Overrides machine default · ${machineDefault}`;
-  if (overrides[slot]) return "Project-specific folder";
-  if (machineDefault) return `Machine default · ${machineDefault}`;
-  return ready ? "No machine default is configured" : "Machine defaults could not be read";
+  if (overrides[slot] && machineDefault) return t("drivers.setup.overridesMachineDefault", { path: machineDefault });
+  if (overrides[slot]) return t("drivers.setup.projectFolder");
+  if (machineDefault) return t("drivers.setup.machineDefault", { path: machineDefault });
+  return ready ? t("drivers.setup.noMachineDefaultConfigured") : t("drivers.setup.machineDefaultsUnreadable");
 }
 
 function driverRootSlots(driver: DriverRecord): string[] {
@@ -1594,24 +1618,24 @@ function cleanStringRecord(value: Record<string, string>): Record<string, string
     .filter(([, entry]) => Boolean(entry)));
 }
 
-function driverProjectLabel(project: DriverProject | undefined, eeId: string, rootEeId: string): string {
-  if (eeId === rootEeId) return "Home";
-  return project?.name || "Untitled project";
+function driverProjectLabel(project: DriverProject | undefined, eeId: string, rootEeId: string, t: Translate): string {
+  if (eeId === rootEeId) return t("drivers.shared.home");
+  return project?.name || t("drivers.detail.untitledProject");
 }
 
 function driverInstanceKey(instance: Record<string, unknown>, index: number): string {
   return recordString(instance.worker_environment_id) || recordString(instance.id) || `${index}`;
 }
 
-function driverInstanceLabel(instance: Record<string, unknown>, index: number): string {
-  return recordString(instance.worker_environment_id) || recordString(instance.id) || `Environment ${index + 1}`;
+function driverInstanceLabel(instance: Record<string, unknown>, index: number, t: Translate): string {
+  return recordString(instance.worker_environment_id) || recordString(instance.id) || t("drivers.detail.environment", { number: index + 1 });
 }
 
-function driverInstanceDetail(instance: Record<string, unknown>): string {
+function driverInstanceDetail(instance: Record<string, unknown>, t: Translate): string {
   const run = recordString(instance.run_id);
   const environment = recordString(instance.ee_id);
-  const status = recordString(instance.status) || recordString(instance.lifecycle) || "Active";
-  return [status, run ? `Task ${run}` : "", environment ? `Project ${environment}` : ""].filter(Boolean).join(" · ");
+  const status = recordString(instance.status) || recordString(instance.lifecycle) || t("drivers.detail.active");
+  return [status, run ? t("drivers.detail.instanceTask", { id: run }) : "", environment ? t("drivers.detail.instanceProject", { id: environment }) : ""].filter(Boolean).join(" · ");
 }
 
 function recordString(value: unknown): string {

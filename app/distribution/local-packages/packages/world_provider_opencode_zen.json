@@ -11,7 +11,13 @@
     "description": "Curated coding models through an OpenCode Zen key.",
     "developer": "OpenCode",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "OpenCode Zen",
+        "description": "通过 OpenCode Zen Key 使用精选编码模型。"
+      }
+    }
   },
   "members": [
     {

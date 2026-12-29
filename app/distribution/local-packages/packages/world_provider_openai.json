@@ -11,7 +11,13 @@
     "description": "GPT models billed to your OpenAI API key.",
     "developer": "OpenAI",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "OpenAI API",
+        "description": "使用你的 OpenAI API Key 计费的 GPT 模型。"
+      }
+    }
   },
   "members": [
     {

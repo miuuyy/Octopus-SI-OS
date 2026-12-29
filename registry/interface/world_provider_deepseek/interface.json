@@ -2567,8 +2567,8 @@
         "max_limit": 100,
         "include_hidden": false
       },
-      "model": "deepseek-flash",
-      "reasoning_effort": "low",
+      "model": "deepseek-chat",
+      "reasoning_effort": "none",
       "reasoning_summary": "auto",
       "private_thread_cold_start": "resume_compatible",
       "model_result_projection": {

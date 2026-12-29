@@ -3,6 +3,7 @@ const { requiredString } = require("./projection/values.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash, randomBytes } = require("node:crypto");
+const { mainTranslate } = require("../shared/i18n/messages.ts");
 
 const MAX_SELECTED_FILES = 12;
 const MAX_SELECTED_FILE_BYTES = 100 * 1024 * 1024;
@@ -14,12 +15,12 @@ const MAX_STAGE_CHUNK_BYTES = 4 * 1024 * 1024;
 const MAX_ATTACHMENT_PREVIEW_BYTES = 40 * 1024 * 1024;
 const ATTACHMENT_STAGE_TTL_MS = 5 * 60 * 1000;
 
-async function selectClientAttachments(dialog, browserWindow, request, staging) {
+async function selectClientAttachments(dialog, browserWindow, request, staging, translate = (key, params) => mainTranslate("en", key, params)) {
   const mode = ["directory", "files", "files_and_folders"].includes(request?.mode) ? request.mode : "files";
   const mixed = mode === "files_and_folders";
   const result = await dialog.showOpenDialog(browserWindow, {
-    buttonLabel: mode === "directory" ? "Attach folder" : "Attach",
-    message: mode === "directory" ? "Choose a folder to attach" : mixed ? "Choose files or folders to attach" : "Choose files to attach",
+    buttonLabel: mode === "directory" ? translate("dialog.attachFolder") : translate("dialog.attach"),
+    message: mode === "directory" ? translate("dialog.attachFolderMessage") : mixed ? translate("dialog.attachFilesOrFoldersMessage") : translate("dialog.attachFilesMessage"),
     properties: mode === "directory"
       ? ["openDirectory"]
       : mixed

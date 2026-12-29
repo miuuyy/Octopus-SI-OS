@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Glyph } from "../IconGlyphs";
 import { OCTOPUS_OPERATOR_DIFF_REVIEW_SEND_EVENT, type OperatorDiffReviewSendDetail } from "../../clientEvents";
 import type { ProjectedAssistantCodeComment } from "../chat/assistantDirectives";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 
 export type OperatorDiffReviewScope = {
   projectionRevision: string;
@@ -278,13 +279,14 @@ export function AssistantCodeReviewBar({ comments, expanded, onExpandedChange, o
   onExpandedChange: (expanded: boolean) => void;
   onReveal: (comment: ProjectedAssistantCodeComment) => void;
 }) {
+  const t = useTranslate();
   if (!comments.length) return null;
   const fileCount = new Set(comments.map((comment) => comment.path)).size;
   return (
     <section className={`we-diff-review${expanded ? " is-expanded" : ""}`}>
       {expanded ? (
         <div className="we-diff-review-summary">
-          <header><div><strong>Assistant review</strong><span>{comments.length} across {fileCount} {fileCount === 1 ? "file" : "files"}</span></div></header>
+          <header><div><strong>{t("workerEnv.operatorDiffReview.assistantReview")}</strong><span>{t(fileCount === 1 ? "workerEnv.operatorDiffReview.acrossFiles_one" : "workerEnv.operatorDiffReview.acrossFiles_other", { comments: comments.length, files: fileCount })}</span></div></header>
           <div className="we-diff-review-summary-list">
             {comments.map((comment) => <AssistantCodeReviewComment comment={comment} key={comment.id} onReveal={onReveal} variant="summary" />)}
           </div>
@@ -293,7 +295,7 @@ export function AssistantCodeReviewBar({ comments, expanded, onExpandedChange, o
       <div className="we-diff-review-strip">
         <button aria-expanded={expanded} className="we-diff-review-text-action" onClick={() => onExpandedChange(!expanded)} type="button">
           <Glyph name="octopus" size={13} />
-          {comments.length} assistant {comments.length === 1 ? "comment" : "comments"}
+          {t(comments.length === 1 ? "workerEnv.operatorDiffReview.assistantComments_one" : "workerEnv.operatorDiffReview.assistantComments_other", { count: comments.length })}
           <Glyph className={expanded ? "-rotate-180" : ""} name="chevronDown" size={12} />
         </button>
       </div>
@@ -302,6 +304,7 @@ export function AssistantCodeReviewBar({ comments, expanded, onExpandedChange, o
 }
 
 export function OperatorDiffReviewBar({ comments, expanded, onBeginComment, onClear, onDelete, onExpandedChange, onSend, onUpdate, scope, selected, storageError, storageStatus }: OperatorDiffReviewBarProps) {
+  const t = useTranslate();
   const fileCount = new Set(comments.map((comment) => comment.path)).size;
   const canSend = comments.length > 0 && Boolean(scope.runId && scope.workerEnvironmentId && scope.surfaceId);
   if (!selected && comments.length === 0) return null;
@@ -311,10 +314,10 @@ export function OperatorDiffReviewBar({ comments, expanded, onBeginComment, onCl
         <div className="we-diff-review-summary">
           <header>
             <div>
-              <strong>Review comments</strong>
-              <span>{comments.length} across {fileCount} {fileCount === 1 ? "file" : "files"}</span>
+              <strong>{t("workerEnv.operatorDiffReview.reviewComments")}</strong>
+              <span>{t(fileCount === 1 ? "workerEnv.operatorDiffReview.acrossFiles_one" : "workerEnv.operatorDiffReview.acrossFiles_other", { comments: comments.length, files: fileCount })}</span>
             </div>
-            <button aria-label="Clear review comments" className="we-diff-review-icon-action" onClick={onClear} title="Clear" type="button"><Glyph name="trash" size={13} /></button>
+            <button aria-label={t("workerEnv.operatorDiffReview.clearReviewComments")} className="we-diff-review-icon-action" onClick={onClear} title={t("workerEnv.operatorDiffReview.clear")} type="button"><Glyph name="trash" size={13} /></button>
           </header>
           <div className="we-diff-review-summary-list">
             {comments.map((comment) => (
@@ -332,16 +335,16 @@ export function OperatorDiffReviewBar({ comments, expanded, onBeginComment, onCl
       ) : null}
       <div className="we-diff-review-strip">
         {selected ? (
-          <button className="we-diff-review-text-action" onClick={onBeginComment} title={reviewSelectionLabel(selected)} type="button"><Glyph name="plus" size={12} />Comment</button>
+          <button className="we-diff-review-text-action" onClick={onBeginComment} title={reviewSelectionDisplayLabel(selected, t)} type="button"><Glyph name="plus" size={12} />{t("workerEnv.operatorDiffReview.comment")}</button>
         ) : null}
         {comments.length ? (
-          <button aria-expanded={expanded} className="we-diff-review-text-action" onClick={() => onExpandedChange(!expanded)} title={storageError || (storageStatus === "saving" ? "Saving local draft" : "Local review draft")} type="button">
+          <button aria-expanded={expanded} className="we-diff-review-text-action" onClick={() => onExpandedChange(!expanded)} title={storageError || (storageStatus === "saving" ? t("workerEnv.operatorDiffReview.savingLocalDraft") : t("workerEnv.operatorDiffReview.localReviewDraft"))} type="button">
             <Glyph name="changes" size={13} />
-            {comments.length} {comments.length === 1 ? "comment" : "comments"}
+            {t(comments.length === 1 ? "workerEnv.operatorDiffReview.comments_one" : "workerEnv.operatorDiffReview.comments_other", { count: comments.length })}
             <Glyph className={expanded ? "-rotate-180" : ""} name="chevronDown" size={12} />
           </button>
         ) : null}
-        {comments.length ? <button className="we-diff-review-send" disabled={!canSend} onClick={onSend} type="button"><Glyph name="send" size={13} />Send</button> : null}
+        {comments.length ? <button className="we-diff-review-send" disabled={!canSend} onClick={onSend} type="button"><Glyph name="send" size={13} />{t("workerEnv.operatorDiffReview.send")}</button> : null}
       </div>
     </section>
   );
@@ -361,6 +364,7 @@ function AssistantCodeReviewComment({ comment, onReveal, variant }: {
   onReveal?: (comment: ProjectedAssistantCodeComment) => void;
   variant: "annotation" | "summary";
 }) {
+  const t = useTranslate();
   const priority = comment.priority === undefined || /^\[P\d\]/i.test(comment.title) ? "" : `[P${comment.priority}] `;
   const range = comment.startLine === comment.endLine ? `L${comment.endLine}` : `L${comment.startLine}–${comment.endLine}`;
   return (
@@ -370,7 +374,7 @@ function AssistantCodeReviewComment({ comment, onReveal, variant }: {
         <span><strong>{priority}{comment.title}</strong><small>{comment.path} · {range}</small></span>
       </header>
       <p>{comment.body}</p>
-      {onReveal ? <footer><span>Assistant comment</span><button onClick={() => onReveal(comment)} type="button">Show</button></footer> : null}
+      {onReveal ? <footer><span>{t("workerEnv.operatorDiffReview.assistantComment")}</span><button onClick={() => onReveal(comment)} type="button">{t("workerEnv.operatorDiffReview.show")}</button></footer> : null}
     </article>
   );
 }
@@ -380,17 +384,18 @@ function OperatorDiffReviewComposer({ onCancel, onSubmit, selection }: {
   onSubmit: (body: string) => void;
   selection: OperatorDiffReviewSelection;
 }) {
+  const t = useTranslate();
   const [body, setBody] = useState("");
   const trimmed = body.trim();
   return (
     <div className="we-diff-review-comment composer-surface-chrome is-composer" onPointerDown={(event) => event.stopPropagation()}>
       <header>
         <span className="we-diff-review-avatar"><Glyph name="user" size={13} /></span>
-        <strong>Operator</strong>
-        <small>{reviewSelectionLabel(selection)}</small>
+        <strong>{t("workerEnv.operatorDiffReview.operator")}</strong>
+        <small>{reviewSelectionDisplayLabel(selection, t)}</small>
       </header>
       <textarea
-        aria-label="Review comment"
+        aria-label={t("workerEnv.operatorDiffReview.reviewComment")}
         autoFocus
         onChange={(event) => setBody(event.currentTarget.value)}
         onKeyDown={(event) => {
@@ -403,13 +408,13 @@ function OperatorDiffReviewComposer({ onCancel, onSubmit, selection }: {
             onSubmit(trimmed);
           }
         }}
-        placeholder="Request a change"
+        placeholder={t("workerEnv.operatorDiffReview.requestChange")}
         value={body}
       />
       {selection.excerpt ? <ReviewExcerpt excerpt={selection.excerpt} truncated={selection.excerptTruncated} /> : null}
       <footer>
-        <button onClick={onCancel} type="button">Cancel</button>
-        <button className="is-primary" disabled={!trimmed} onClick={() => onSubmit(trimmed)} type="button">Comment</button>
+        <button onClick={onCancel} type="button">{t("workerEnv.operatorDiffReview.cancel")}</button>
+        <button className="is-primary" disabled={!trimmed} onClick={() => onSubmit(trimmed)} type="button">{t("workerEnv.operatorDiffReview.comment")}</button>
       </footer>
     </div>
   );
@@ -422,24 +427,25 @@ function OperatorDiffReviewCommentEditor({ comment, onDelete, onUpdate, stale, v
   stale: boolean;
   variant: "annotation" | "summary";
 }) {
+  const t = useTranslate();
   const [editing, setEditing] = useState(false);
   const [body, setBody] = useState(comment.body);
   useEffect(() => {
     if (!editing) setBody(comment.body);
   }, [comment.body, editing]);
   const trimmed = body.trim();
-  const label = reviewCommentLocation(comment);
+  const label = reviewCommentDisplayLocation(comment, t);
   return (
     <article className={`we-diff-review-comment composer-surface-chrome is-${variant}${stale ? " is-stale" : ""}`} onPointerDown={(event) => event.stopPropagation()}>
       <header>
         <span className="we-diff-review-avatar"><Glyph name="user" size={13} /></span>
-        <strong>Operator</strong>
+        <strong>{t("workerEnv.operatorDiffReview.operator")}</strong>
         <small>{label}</small>
-        {stale ? <em>Projection changed</em> : null}
+        {stale ? <em>{t("workerEnv.operatorDiffReview.projectionChanged")}</em> : null}
       </header>
       {editing ? (
         <textarea
-          aria-label={`Edit review comment on ${label}`}
+          aria-label={t("workerEnv.operatorDiffReview.editReviewCommentOn", { label })}
           autoFocus
           onChange={(event) => setBody(event.currentTarget.value)}
           onKeyDown={(event) => {
@@ -459,14 +465,14 @@ function OperatorDiffReviewCommentEditor({ comment, onDelete, onUpdate, stale, v
       ) : <p>{comment.body}</p>}
       {comment.excerpt ? <ReviewExcerpt excerpt={comment.excerpt} truncated={comment.excerptTruncated} /> : null}
       <footer>
-        <button className="is-danger" onClick={() => onDelete(comment.id)} type="button">Delete</button>
+        <button className="is-danger" onClick={() => onDelete(comment.id)} type="button">{t("workerEnv.operatorDiffReview.delete")}</button>
         {editing ? (
           <span>
-            <button onClick={() => { setBody(comment.body); setEditing(false); }} type="button">Cancel</button>
-            <button className="is-primary" disabled={!trimmed || trimmed === comment.body} onClick={() => { onUpdate(comment.id, trimmed); setEditing(false); }} type="button">Save</button>
+            <button onClick={() => { setBody(comment.body); setEditing(false); }} type="button">{t("workerEnv.operatorDiffReview.cancel")}</button>
+            <button className="is-primary" disabled={!trimmed || trimmed === comment.body} onClick={() => { onUpdate(comment.id, trimmed); setEditing(false); }} type="button">{t("workerEnv.operatorDiffReview.save")}</button>
           </span>
         ) : (
-          <button onClick={() => setEditing(true)} type="button"><Glyph name="edit" size={12} />Edit</button>
+          <button onClick={() => setEditing(true)} type="button"><Glyph name="edit" size={12} />{t("workerEnv.operatorDiffReview.edit")}</button>
         )}
       </footer>
     </article>
@@ -474,9 +480,10 @@ function OperatorDiffReviewCommentEditor({ comment, onDelete, onUpdate, stale, v
 }
 
 function ReviewExcerpt({ excerpt, truncated }: { excerpt: string; truncated: boolean }) {
+  const t = useTranslate();
   return (
     <details className="we-diff-review-excerpt">
-      <summary>Selected lines{truncated ? " · excerpt" : ""}</summary>
+      <summary>{truncated ? t("workerEnv.operatorDiffReview.selectedLinesExcerpt") : t("workerEnv.operatorDiffReview.selectedLines")}</summary>
       <pre>{excerpt}</pre>
     </details>
   );
@@ -554,14 +561,31 @@ function reviewSelectionLabel(selection: OperatorDiffReviewSelection): string {
   return `${selection.path} · ${lineRangeLabel(selection.range.start, startSide, selection.range.end, endSide)}`;
 }
 
+function reviewSelectionDisplayLabel(selection: OperatorDiffReviewSelection, t: Translate): string {
+  const startSide = selection.range.side ?? "additions";
+  const endSide = selection.range.endSide ?? startSide;
+  return `${selection.path} · ${lineRangeDisplayLabel(selection.range.start, startSide, selection.range.end, endSide, t)}`;
+}
+
 function reviewCommentLocation(comment: OperatorDiffReviewComment): string {
   return `${comment.path} · ${lineRangeLabel(comment.startLine, comment.startSide, comment.endLine, comment.endSide)}`;
+}
+
+function reviewCommentDisplayLocation(comment: OperatorDiffReviewComment, t: Translate): string {
+  return `${comment.path} · ${lineRangeDisplayLabel(comment.startLine, comment.startSide, comment.endLine, comment.endSide, t)}`;
 }
 
 function lineRangeLabel(startLine: number, startSide: "additions" | "deletions", endLine: number, endSide: "additions" | "deletions"): string {
   const start = `${startSide === "deletions" ? "L" : "R"}${startLine}`;
   const end = `${endSide === "deletions" ? "L" : "R"}${endLine}`;
   return start === end ? `line ${start}` : `lines ${start}–${end}`;
+}
+
+function lineRangeDisplayLabel(startLine: number, startSide: "additions" | "deletions", endLine: number, endSide: "additions" | "deletions", t: Translate): string {
+  const start = `${startSide === "deletions" ? "L" : "R"}${startLine}`;
+  const end = `${endSide === "deletions" ? "L" : "R"}${endLine}`;
+  if (start === end) return t("workerEnv.operatorDiffReview.line", { range: start });
+  return t("workerEnv.operatorDiffReview.lines", { range: `${start}–${end}` });
 }
 
 function operatorDiffReviewSendDetail(scope: OperatorDiffReviewScope, comments: OperatorDiffReviewComment[]): OperatorDiffReviewSendDetail {

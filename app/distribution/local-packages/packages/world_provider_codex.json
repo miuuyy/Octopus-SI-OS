@@ -11,7 +11,13 @@
     "description": "Model execution and declared durable input through exact interfaces.",
     "developer": "OpenAI",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Codex",
+        "description": "通过精确接口执行模型并声明持久输入。"
+      }
+    }
   },
   "members": [
     {

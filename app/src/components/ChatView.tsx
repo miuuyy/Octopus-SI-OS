@@ -47,6 +47,7 @@ import {
 import "./chat/chat.css";
 import { useAppearance } from "../appearance";
 import { OctopusSwarm } from "./voice/OctopusSwarm";
+import { useTranslate } from "../i18n/I18nProvider";
 
 export function ChatView({
   workspace: chat,
@@ -71,6 +72,7 @@ export function ChatView({
   onManageApplications?: (applicationId?: string) => void;
   onOpenFiles: (target: FilesOpenTarget) => void;
 }) {
+  const t = useTranslate();
   const headerActionsHost = useWorkspacePaneHeaderActionsHost();
   const { octopuses } = useAppearance();
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -361,9 +363,9 @@ export function ChatView({
   const taskSummary = chat.activeRun ? (
     <ChatRenderBoundary
       compact
-      detail="The task itself is unchanged. Retry this local summary or copy the renderer details."
+      detail={t("chat.view.summaryBoundaryDetail")}
       resetKey={`${chat.activeRun.runId}:${chat.renderedMessages.length}:${activeRunProjection?.eventLog.length ?? 0}:${chat.queuedTurns.length}`}
-      title="Summary panel couldn't render"
+      title={t("chat.view.summaryBoundaryTitle")}
     >
       <TaskSummaryPanel
         surfaces={surfaces}
@@ -398,10 +400,10 @@ export function ChatView({
         <div className="chat-continuation-banner">
           <span className="chat-continuation-leading"><Glyph name="worktree" size={15} /></span>
           <span className="chat-continuation-copy">
-            <span>Starting from</span>
+            <span>{t("chat.view.startingFrom")}</span>
             <strong title={continuationSource?.title || chat.continuation.sourceRunId}>{continuationSource?.title || chat.continuation.sourceRunId}</strong>
           </span>
-          <OcIconButton glyph="close" label="Remove starting context" onClick={chat.clearContinuation} size="xs" variant="ghost" />
+          <OcIconButton glyph="close" label={t("chat.view.removeStartingContext")} onClick={chat.clearContinuation} size="xs" variant="ghost" />
         </div>
       ) : null}
       <QueuedMessageList {...workspaceQueuedMessageListProps(chat)} />
@@ -413,8 +415,8 @@ export function ChatView({
   const composerFooter = chat.activeRun?.archived ? (
     <div className="archived-task-footer">
       <Glyph name="archive" size={18} />
-      <div><strong>Archived task</strong><span>New messages and artifacts are blocked.</span></div>
-      <OcButton variant="ghost" size="sm" onClick={() => dispatchRestoreClientTask(chat.activeRunId)}>Restore task</OcButton>
+      <div><strong>{t("chat.view.archived")}</strong><span>{t("chat.view.archivedDetail")}</span></div>
+      <OcButton variant="ghost" size="sm" onClick={() => dispatchRestoreClientTask(chat.activeRunId)}>{t("chat.view.restore")}</OcButton>
     </div>
   ) : !composerVisible ? null : threadMode ? (
     <div className="relative z-10 mx-auto flex w-full max-w-(--thread-content-max-width) flex-col px-toolbar">
@@ -658,6 +660,7 @@ function PinnedContextPanel({ continuation, items, messages, onReveal, onUnpin, 
   onUnpinItem: (item: ChatPinnedContextItem) => Promise<void>;
   rightInset: number;
 }) {
+  const t = useTranslate();
   const [expanded, setExpanded] = useState(false);
   const total = items.length + messages.length + (continuation ? 1 : 0);
   const visibleItems = expanded ? items : items.slice(0, Math.max(0, 2 - (continuation ? 1 : 0)));
@@ -675,22 +678,22 @@ function PinnedContextPanel({ continuation, items, messages, onReveal, onUnpin, 
       transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
     >
       <div className="chat-pinned-panel-head">
-        <span className="chat-pinned-panel-title">Pinned</span>
+        <span className="chat-pinned-panel-title">{t("chat.view.pinned")}</span>
       </div>
       <div className={`chat-pinned-panel-list${expanded ? " is-expanded" : ""}`}>
         {continuation ? (
           <div className="chat-pinned-row is-static">
             <Glyph className="chat-pinned-row-icon" name="newTask" size={16} />
-            <span className="chat-pinned-row-label">Continued from task</span>
+            <span className="chat-pinned-row-label">{t("chat.view.continuedFrom")}</span>
           </div>
         ) : null}
         {visibleItems.map((item) => (
           <div className="chat-pinned-row" key={item.artifactId}>
             <button
-              aria-label="Unpin selection"
+              aria-label={t("chat.view.unpinSelection")}
               className="chat-pinned-row-pin"
               onClick={() => void onUnpinItem(item)}
-              title="Unpin selection"
+              title={t("chat.view.unpinSelection")}
               type="button"
             >
               <Glyph className="icon-xs" name="pin" size={16} />
@@ -703,10 +706,10 @@ function PinnedContextPanel({ continuation, items, messages, onReveal, onUnpin, 
         {visibleMessages.map((message) => (
           <div className="chat-pinned-row" key={message.artifactId || message.id}>
             <button
-              aria-label="Unpin message"
+              aria-label={t("chat.view.unpinMessage")}
               className="chat-pinned-row-pin"
               onClick={() => void onUnpin(message)}
-              title="Unpin message"
+              title={t("chat.view.unpinMessage")}
               type="button"
             >
               <Glyph className="icon-xs" name="pin" size={16} />
@@ -730,7 +733,7 @@ function PinnedContextPanel({ continuation, items, messages, onReveal, onUnpin, 
         ))}
         {!expanded && hiddenCount > 0 ? (
           <button className="chat-pinned-row chat-pinned-row-more" onClick={() => setExpanded(true)} type="button">
-            <span className="chat-pinned-row-label">View all</span>
+            <span className="chat-pinned-row-label">{t("chat.view.viewAll")}</span>
           </button>
         ) : null}
       </div>
@@ -757,6 +760,7 @@ function ThreadFindBar({
   rightInset: number;
   value: string;
 }) {
+  const t = useTranslate();
   function onKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -774,26 +778,26 @@ function ThreadFindBar({
         <label className="flex min-w-0 items-center gap-1.5 px-1.5">
           <Glyph className="icon-xs shrink-0 text-token-description-foreground" name="search" size={16} />
           <input
-            aria-label="Find in task"
+            aria-label={t("chat.find.label")}
             id="content-search-input"
             onChange={(event) => onChange(event.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Search task…"
+            placeholder={t("chat.find.placeholder")}
             ref={inputRef}
             spellCheck={false}
             value={value}
           />
         </label>
         <span aria-live="polite" className="chat-thread-find-count whitespace-nowrap px-1.5 text-xs tabular-nums text-token-description-foreground">
-          {value.trim() && count > 0 ? `${activeIndex + 1} / ${count}` : "0 results"}
+          {value.trim() && count > 0 ? t("chat.find.position", { index: activeIndex + 1, count }) : t("chat.find.noResults")}
         </span>
-        <button aria-label="Previous result" className="chat-thread-find-button" disabled={count <= 0} onClick={() => onMove(-1)} type="button">
+        <button aria-label={t("chat.find.previous")} className="chat-thread-find-button" disabled={count <= 0} onClick={() => onMove(-1)} type="button">
           <Glyph className="icon-xs rotate-180" name="chevronDown" size={16} />
         </button>
-        <button aria-label="Next result" className="chat-thread-find-button" disabled={count <= 0} onClick={() => onMove(1)} type="button">
+        <button aria-label={t("chat.find.next")} className="chat-thread-find-button" disabled={count <= 0} onClick={() => onMove(1)} type="button">
           <Glyph className="icon-xs" name="chevronDown" size={16} />
         </button>
-        <button aria-label="Close find" className="chat-thread-find-button" onClick={onClose} type="button">
+        <button aria-label={t("chat.find.close")} className="chat-thread-find-button" onClick={onClose} type="button">
           <Glyph className="icon-xs" name="close" size={16} />
         </button>
       </div>

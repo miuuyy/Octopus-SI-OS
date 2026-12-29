@@ -11,7 +11,13 @@
     "description": "Remembers your preferences, corrections and proven procedures across Home and tasks, and finds them again when they matter.",
     "developer": "Octopus",
     "category": "plugin",
-    "icon": "book-open"
+    "icon": "book-open",
+    "localized": {
+      "zh-Hans": {
+        "name": "记忆",
+        "description": "在 Home 和任务之间记住你的偏好、更正和已验证的流程，并在需要时再次找到它们。"
+      }
+    }
   },
   "members": [
     {

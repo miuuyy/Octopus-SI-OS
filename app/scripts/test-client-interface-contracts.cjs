@@ -24,11 +24,25 @@ HTMLElement.prototype.getClientRects = function () { return this.closest("[hidde
 const roots = [], releases = [], rendererErrors = [];
 dom.window.addEventListener("error", (event) => rendererErrors.push(String(event.error ?? event.message)));
 const appRoot = path.resolve(__dirname, "..");
+const catalogEntry = path.join(__dirname, "../src/i18n/catalog.ts");
+const catalogModule = { exports: {} };
+Function("exports", "require", "module", ts.transpileModule(fs.readFileSync(catalogEntry, "utf8"),
+  { fileName: catalogEntry, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+)(catalogModule.exports, require, catalogModule);
+const englishCatalog = catalogModule.exports.catalogs.en;
+const formatEnglish = (key, params) => {
+  const template = englishCatalog[key];
+  if (!template) return key;
+  if (!params) return template;
+  return template.replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match));
+};
+const i18nStub = { useTranslate: () => (key, params) => formatEnglish(key, params), useI18n: () => ({ locale: "en", t: (key, params) => formatEnglish(key, params) }) };
+
 function load(relative, mocks = {}) {
   const filename = path.join(appRoot, relative), localRequire = createRequire(filename);
   const code = ts.transpileModule(fs.readFileSync(filename, "utf8"), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const module = { exports: {} };
-  Function("module", "exports", "require", code)(module, module.exports, (id) => id in mocks ? mocks[id] : id.endsWith(".css") ? {} : localRequire(id));
+  Function("module", "exports", "require", code)(module, module.exports, (id) => id in mocks ? mocks[id] : id.endsWith(".css") ? {} : id.endsWith("i18n/I18nProvider") ? i18nStub : id.endsWith("i18n/catalog") ? catalogModule.exports : localRequire(id));
   return module.exports;
 }
 function sourceFunction(relative, name, environment) {
@@ -402,6 +416,9 @@ test("provider validation waits for a successful registry read and leaves repair
   const toasts = [], writes = [];
   const { GeneralSection } = load("src/components/settings/GeneralSettingsSection.tsx", {
     "./settingsCatalog": { settingsTargetProps: () => ({}) },
+    "../../i18n/I18nProvider": { useTranslate: () => (key, params) => formatEnglish(key, params) },
+    "../../i18n/catalog": { interfaceLanguages: ["system", "en", "zh-Hans"] },
+    "../../i18n/language": { setInterfaceLanguage: () => "system", useInterfaceLanguage: () => "system" },
     "../../clientPreferences": { useClientPreferences: () => ({ startupSurfaceId: "voice" }), useSetClientPreferences: () => () => {} },
     "../../design-system/components": {
       OcGroup: ({ children }) => children, OcCard: ({ children }) => children,

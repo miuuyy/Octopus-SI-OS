@@ -8,6 +8,7 @@ import { TaskHoverCard, type TaskHoverCardDetails } from "./TaskHoverCard";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import { MessageTooltip } from "../chat/MessageTooltip";
 import type { SidebarDragHandle } from "./SidebarDnd";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export type OctopusRowAction = {
   glyph: GlyphName;
@@ -218,6 +219,7 @@ export function OctopusTaskRow({
   waiting?: boolean;
   working?: boolean;
 }) {
+  const t = useTranslate();
   const row = (
     <div
       aria-busy={working || undefined}
@@ -265,12 +267,12 @@ export function OctopusTaskRow({
             {working ? (
               <SidebarWorkingIndicator />
             ) : failed ? (
-              <SidebarTaskStatus state="failed" detail="Task failed · open to view the error" />
+              <SidebarTaskStatus state="failed" detail={t("navigation.octopusNav.taskFailedDetail")} />
             ) : waiting ? (
-              <SidebarTaskStatus state="waiting" detail="Waiting for a response" />
+              <SidebarTaskStatus state="waiting" detail={t("navigation.octopusNav.waitingForResponse")} />
             ) : scheduledLabel ? (
               <SidebarTaskStatus state="scheduled" label={scheduledLabel} text={scheduledLabel.replace(/^Scheduled · /, "")} />
-            ) : unread ? <SidebarTaskStatus state="unread" label="Unread reply" />
+            ) : unread ? <SidebarTaskStatus state="unread" label={t("navigation.octopusNav.unreadReply")} />
               : meta ? <span className="sidebar-task-age">{meta}</span> : null}
             {action ? <div className="sidebar-task-action"><RowActionButton action={action} /></div> : null}
           </div>

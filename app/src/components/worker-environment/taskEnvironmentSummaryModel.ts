@@ -1,4 +1,5 @@
 import type { WorkerEnvironmentProjection, WorkerEnvironmentSurfaceProjection } from "../../data/topology";
+import type { Translate } from "../../i18n/I18nProvider";
 import { workerEnvironmentPanelKind, workerEnvironmentProductSurfaces } from "./surfaceRegistry";
 
 export type TaskWorkspace = {
@@ -72,15 +73,18 @@ export function workspaceRevision(workspace: TaskWorkspace) {
   };
 }
 
-export function projectedChangeStats(data: Record<string, unknown>): string {
+export function projectedChangeStats(data: Record<string, unknown>, t?: Translate): string {
   const raw = data.diffs ?? data.changes;
   const changes = Array.isArray(raw) ? raw.filter((row): row is Record<string, unknown> => row != null && typeof row === "object" && !Array.isArray(row)) : [];
   const count = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : null;
   const additions = count(data.additions ?? data.lines_added) ?? changes.reduce((sum, row) => sum + (count(row.additions ?? row.lines_added) ?? 0), 0);
   const deletions = count(data.deletions ?? data.lines_removed) ?? changes.reduce((sum, row) => sum + (count(row.deletions ?? row.lines_removed) ?? 0), 0);
   if (additions || deletions) return `+${additions} −${deletions}`;
-  if (Array.isArray(raw) && raw.length === changes.length) return changes.length ? `${changes.length} changed` : "No changes reported";
-  return "Open review";
+  if (Array.isArray(raw) && raw.length === changes.length) {
+    if (!changes.length) return t ? t("workerEnv.taskSummary.noChangesReported") : "No changes reported";
+    return t ? t("workerEnv.taskSummary.changedCount", { count: changes.length }) : `${changes.length} changed`;
+  }
+  return t ? t("workerEnv.taskSummary.openReview") : "Open review";
 }
 
 function workspacePath(value: unknown): string {

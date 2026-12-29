@@ -7,6 +7,7 @@ import { fileLanguage, fileContentHash } from "./fileSupport";
 import { filesCodeSurfaceCss } from "./filesCodeStyles";
 import { octopusDiffThemeName } from "../settings/octopusDiffThemes";
 import type { FilesEditorViewState } from "./filesPaneSnapshot";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 const editorCss = `${filesCodeSurfaceCss}
 [data-file] {
@@ -30,6 +31,7 @@ export default function FilesPierreEditor({ documentId, filename, initialViewSta
   value: string;
   wordWrap: boolean;
 }) {
+  const t = useTranslate();
   const appearance = useAppearance();
   const containerRef = useRef<HTMLDivElement>(null);
   const instanceRef = useRef<{ editor: Editor | null; view: CodeView; value: string } | null>(null);
@@ -122,8 +124,8 @@ export default function FilesPierreEditor({ documentId, filename, initialViewSta
   return <div className="os-files-pierre-surface" data-pierre-editor-surface="">
     <div aria-label={label} className="os-files-pierre-viewport" ref={containerRef} />
     {history.canUndo || history.canRedo ? <div className="os-files-pierre-history">
-      <button aria-label="Undo" disabled={!history.canUndo} onClick={() => instanceRef.current?.editor?.undo()} title="Undo" type="button"><UndoIcon /></button>
-      <button aria-label="Redo" disabled={!history.canRedo} onClick={() => instanceRef.current?.editor?.redo()} title="Redo" type="button"><UndoIcon redo /></button>
+      <button aria-label={t("files.pierreEditor.undo")} disabled={!history.canUndo} onClick={() => instanceRef.current?.editor?.undo()} title={t("files.pierreEditor.undo")} type="button"><UndoIcon /></button>
+      <button aria-label={t("files.pierreEditor.redo")} disabled={!history.canRedo} onClick={() => instanceRef.current?.editor?.redo()} title={t("files.pierreEditor.redo")} type="button"><UndoIcon redo /></button>
     </div> : null}
   </div>;
 }

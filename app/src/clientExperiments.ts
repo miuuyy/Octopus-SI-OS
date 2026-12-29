@@ -1,37 +1,38 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { OctopusClientAccessProfile } from "./electron";
+import type { MessageKey } from "./i18n/catalog";
 
 export type ClientExperimentId = "gesture_feedback" | "shortcut_coach" | "home_desktop";
 
 export type ClientExperiment = Readonly<{
   id: ClientExperimentId;
-  title: string;
-  description: string;
-  question: string;
-  signalLabel: string;
+  titleKey: MessageKey;
+  descriptionKey: MessageKey;
+  questionKey: MessageKey;
+  signalLabelKey: MessageKey;
 }>;
 
 export const clientExperiments: readonly ClientExperiment[] = [
   {
     id: "gesture_feedback",
-    title: "Gesture feedback",
-    description: "Briefly shows which command a swipe or fist just ran.",
-    question: "Does gesture control feel steadier when every command is visible?",
-    signalLabel: "commands shown",
+    titleKey: "settings.experiments.gestureFeedbackTitle",
+    descriptionKey: "settings.experiments.gestureFeedbackDescription",
+    questionKey: "settings.experiments.gestureFeedbackQuestion",
+    signalLabelKey: "settings.experiments.gestureFeedbackSignal",
   },
   {
     id: "shortcut_coach",
-    title: "Shortcut coach",
-    description: "After a command is opened from the menu three times, shows its keyboard shortcut.",
-    question: "Do menu commands move to the keyboard after one quiet hint?",
-    signalLabel: "hints shown",
+    titleKey: "settings.experiments.shortcutCoachTitle",
+    descriptionKey: "settings.experiments.shortcutCoachDescription",
+    questionKey: "settings.experiments.shortcutCoachQuestion",
+    signalLabelKey: "settings.experiments.shortcutCoachSignal",
   },
   {
     id: "home_desktop",
-    title: "Home stays open",
-    description: "Home keeps the left side and everything else opens as a tab on the right.",
-    question: "Does the client work without leaving Home?",
-    signalLabel: "places opened",
+    titleKey: "settings.experiments.homeDesktopTitle",
+    descriptionKey: "settings.experiments.homeDesktopDescription",
+    questionKey: "settings.experiments.homeDesktopQuestion",
+    signalLabelKey: "settings.experiments.homeDesktopSignal",
   },
 ];
 

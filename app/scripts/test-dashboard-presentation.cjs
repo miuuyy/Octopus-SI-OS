@@ -17,7 +17,12 @@ function load(file, mocks = {}) {
   Function("require", "module", "exports", compiled.outputText)((id) => {
     if (Object.hasOwn(mocks, id)) return mocks[id];
     if (id.endsWith(".css")) return {};
-    if (id.startsWith(".")) return load(path.relative(app, nativeRequire.resolve(id + ".tsx")), mocks);
+    if (id.startsWith(".")) {
+      let resolved;
+      try { resolved = nativeRequire.resolve(id + ".tsx"); }
+      catch { resolved = nativeRequire.resolve(id + ".ts"); }
+      return load(path.relative(app, resolved), mocks);
+    }
     return nativeRequire(id);
   }, module, module.exports);
   return module.exports;

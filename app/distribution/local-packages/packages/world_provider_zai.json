@@ -11,7 +11,13 @@
     "description": "GLM models through a Z.AI coding plan key.",
     "developer": "Z.AI",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Z.AI GLM",
+        "description": "通过 Z.AI 编码套餐 Key 使用 GLM 模型。"
+      }
+    }
   },
   "members": [
     {

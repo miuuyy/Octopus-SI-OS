@@ -11,7 +11,13 @@
     "description": "Grok models through an xAI API key.",
     "developer": "xAI",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "xAI Grok",
+        "description": "通过 xAI API Key 使用 Grok 模型。"
+      }
+    }
   },
   "members": [
     {

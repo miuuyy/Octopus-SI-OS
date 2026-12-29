@@ -7,11 +7,13 @@ import {
   materializeBuiltinClientExtensionSurface,
 } from "../extensions/builtinSurfaceContributions";
 import type { ClientSurfaceDescriptor, SurfaceRegistryState } from "./surfaceTypes";
+import { useTranslate, type Translate } from "../i18n/I18nProvider";
 
 export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "dashboard",
     label: "Topology",
+    labelKey: "dashboard.topology.title",
     glyph: "topology",
     rendererKind: "builtin.dashboard",
     order: 10,
@@ -22,12 +24,14 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
       workspace: "dashboard",
       titlebarGlyph: "topology",
       searchPlaceholder: "Search EEs, runs, interfaces...",
+      searchPlaceholderKey: "dashboard.topology.search",
       usesTopology: true,
     },
   },
   {
     id: "registry",
     label: "Registry",
+    labelKey: "dashboard.registry.title",
     glyph: "sites",
     rendererKind: "builtin.registry",
     order: 20,
@@ -38,11 +42,13 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
       workspace: "panel",
       titlebarGlyph: "sites",
       searchPlaceholder: "Search artifacts, marks, and records...",
+      searchPlaceholderKey: "dashboard.registry.search",
     },
   },
   {
     id: "worker-environments",
     label: "Worker Environments",
+    labelKey: "dashboard.workerEnvironments.title",
     glyph: "ee",
     rendererKind: "builtin.worker_environments",
     order: 30,
@@ -58,6 +64,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "event-log",
     label: "Movements",
+    labelKey: "dashboard.movements.title",
     glyph: "worktree",
     rendererKind: "builtin.event_log",
     order: 40,
@@ -68,11 +75,13 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
       workspace: "panel",
       titlebarGlyph: "worktree",
       searchPlaceholder: "Search movements, artifacts, interfaces...",
+      searchPlaceholderKey: "dashboard.movements.search",
     },
   },
   {
     id: "applications",
     label: "Applications",
+    labelKey: "nav.applications",
     glyph: "storefront",
     rendererKind: "builtin.applications",
     order: 65,
@@ -86,6 +95,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "drivers",
     label: "Drivers",
+    labelKey: "nav.drivers",
     glyph: "driversRail",
     rendererKind: "builtin.drivers",
     order: 70,
@@ -99,6 +109,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "chat",
     label: "Tasks",
+    labelKey: "nav.tasks",
     glyph: "tasks",
     rendererKind: "builtin.chat",
     order: 50,
@@ -113,6 +124,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "voice",
     label: "Home",
+    labelKey: "nav.home",
     glyph: "home",
     rendererKind: "builtin.voice",
     order: 55,
@@ -127,6 +139,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "inbox",
     label: "Inbox",
+    labelKey: "nav.inbox",
     glyph: "bell",
     rendererKind: "builtin.inbox",
     order: 58,
@@ -141,6 +154,7 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   {
     id: "scheduled",
     label: "Triggers",
+    labelKey: "shell.tasksView.triggers",
     glyph: "scheduled",
     rendererKind: "builtin.scheduled",
     order: 60,
@@ -153,9 +167,26 @@ export const builtinSurfaceDescriptors: ClientSurfaceDescriptor[] = [
   },
 ];
 
+/**
+ * Builtin descriptors carry a catalog key beside their English label, so the
+ * assembled registry hands every consumer (menus, tabs, titles) localized text
+ * exactly like navigation destinations do. Client-authored surfaces have no key
+ * and keep the label from their admitted document.
+ */
+function localizedSurface(surface: ClientSurfaceDescriptor, t: Translate): ClientSurfaceDescriptor {
+  const label = surface.labelKey ? t(surface.labelKey) : surface.label;
+  const description = surface.descriptionKey ? t(surface.descriptionKey) : surface.description;
+  const searchPlaceholder = surface.chrome.searchPlaceholderKey
+    ? t(surface.chrome.searchPlaceholderKey)
+    : surface.chrome.searchPlaceholder;
+  if (label === surface.label && description === surface.description && searchPlaceholder === surface.chrome.searchPlaceholder) return surface;
+  return { ...surface, label, description, chrome: { ...surface.chrome, searchPlaceholder } };
+}
+
 export function useClientSurfaces(accessProfile: import("../electron").OctopusClientAccessProfile): SurfaceRegistryState {
   const documents = useClientSurfaceDocuments(accessProfile);
   const extensions = useClientExtensions(accessProfile);
+  const t = useTranslate();
   return useMemo(() => {
     const errors = [...documents.errors, ...extensions.errors];
     const builtinExtensionSurfaces = extensions.extensions.flatMap((extension) => {
@@ -205,10 +236,12 @@ export function useClientSurfaces(accessProfile: import("../electron").OctopusCl
       }];
     });
     customSurfaces.sort((left, right) => left.order - right.order || left.label.localeCompare(right.label));
+    const localizedSurfaces = [...builtinSurfaceDescriptors, ...builtinExtensionSurfaces]
+      .map((surface) => localizedSurface(surface, t));
     return {
       loading: documents.loading || extensions.loading,
       hydrated: documents.hydrated && extensions.hydrated,
-      surfaces: [...builtinSurfaceDescriptors, ...builtinExtensionSurfaces, ...customSurfaces],
+      surfaces: [...localizedSurfaces, ...customSurfaces],
       documents: [...documents.documents, ...extensions.workspaceSurfaces, ...extensions.voiceSurfaces],
       voiceSurfaces: uniqueExtensionSurfaces(
         [...documents.voiceSurfaces, ...extensions.voiceSurfaces],
@@ -236,5 +269,5 @@ export function useClientSurfaces(accessProfile: import("../electron").OctopusCl
       errors,
       extensions,
     };
-  }, [documents.documents, documents.errors, documents.hydrated, documents.loading, documents.root, documents.verdicts, documents.voiceSurfaces, documents.workerEnvironmentSurfaces, documents.workspaceSurfaces, extensions]);
+  }, [documents.documents, documents.errors, documents.hydrated, documents.loading, documents.root, documents.verdicts, documents.voiceSurfaces, documents.workerEnvironmentSurfaces, documents.workspaceSurfaces, extensions, t]);
 }

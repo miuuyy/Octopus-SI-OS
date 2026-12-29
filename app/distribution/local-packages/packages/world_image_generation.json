@@ -11,7 +11,13 @@
     "description": "Create images from a prompt while working in a task, with the image generation of your ChatGPT plan.",
     "developer": "Octopus",
     "category": "plugin",
-    "icon": "image"
+    "icon": "image",
+    "localized": {
+      "zh-Hans": {
+        "name": "图像生成",
+        "description": "在任务中工作时，使用你的 ChatGPT 套餐中的图像生成能力根据提示创建图像。"
+      }
+    }
   },
   "members": [
     {

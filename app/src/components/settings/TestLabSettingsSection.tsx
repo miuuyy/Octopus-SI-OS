@@ -7,6 +7,7 @@ import type { OctopusClientAccessProfile } from "../../electron";
 import { replaceClientProfileStorageWithRecovery } from "../../clientLocalDataRecovery";
 
 import { FactRow } from "./SettingsProviderState";
+import { useTranslate } from "../../i18n/I18nProvider";
 export function TestLabSection({
   accessProfile,
   documentRoot,
@@ -18,6 +19,7 @@ export function TestLabSection({
   documentVerdicts: ClientSurfaceAdmissionVerdict[];
   surfaceErrors: string[];
 }) {
+  const t = useTranslate();
   const [resetState, setResetState] = useState<"idle" | "resetting" | "error">("idle");
   const [confirmReset, setConfirmReset] = useState(false);
   const admitted = documentVerdicts.filter((verdict) => verdict.passed);
@@ -42,79 +44,79 @@ export function TestLabSection({
     <>
     <section className="settings-section">
       <SettingsHeading
-        description="Fixtures and experimental surfaces for the isolated Test profile."
-        title="Test Lab"
+        description={t("settings.testLab.description")}
+        title={t("settings.section.testLab")}
       />
 
-      <OcGroup title="Fixtures" description="Deterministic local data used to exercise surfaces without a runtime.">
+      <OcGroup title={t("settings.testLab.fixturesGroup")} description={t("settings.testLab.fixturesGroupDescription")}>
         <OcCard>
           <OcSettingsRow {...settingsTargetProps("test.fixtures")}
-            control={<OcStatus label="Enabled" tone="success" />}
-            description="Test reads its isolated projection store instead of Administrator runtime evidence."
-            label="Projection fixtures"
+            control={<OcStatus label={t("settings.testLab.enabled")} tone="success" />}
+            description={t("settings.testLab.projectionFixturesDescription")}
+            label={t("settings.testLab.projectionFixtures")}
           />
           <OcSettingsRow {...settingsTargetProps("test.widgets")}
-            control={<OcStatus label="Enabled" tone="success" />}
-            description="Populate voice with admitted Test-only client surface documents."
-            label="Built-in widget documents"
+            control={<OcStatus label={t("settings.testLab.enabled")} tone="success" />}
+            description={t("settings.testLab.widgetDocumentsDescription")}
+            label={t("settings.testLab.widgetDocuments")}
           />
           <OcSettingsRow {...settingsTargetProps("test.voice")}
-            control={<OcStatus label="Enabled" tone="success" />}
-            description="Drive the voice sphere with synthetic speaking and thinking levels."
-            label="Synthetic voice activity"
+            control={<OcStatus label={t("settings.testLab.enabled")} tone="success" />}
+            description={t("settings.testLab.voiceActivityDescription")}
+            label={t("settings.testLab.voiceActivity")}
           />
         </OcCard>
       </OcGroup>
 
-      <OcGroup title="Experiments" description="Surfaces and simulators that are not part of the stable client.">
+      <OcGroup title={t("settings.experiments.title")} description={t("settings.testLab.experimentsGroupDescription")}>
         <OcCard>
           <OcSettingsRow {...settingsTargetProps("test.channel")}
-            control={<OcStatus label="Test only" tone="warning" />}
-            description="Admit documents marked for the lab channel while stable admission rules remain enforced."
-            label="Lab release channel"
+            control={<OcStatus label={t("settings.testLab.testOnly")} tone="warning" />}
+            description={t("settings.testLab.labChannelDescription")}
+            label={t("settings.testLab.labChannel")}
           />
           <OcSettingsRow {...settingsTargetProps("test.worker-environments")}
-            control={<OcStatus label="Enabled" tone="success" />}
-            description="Expose deterministic browser, terminal, worktree, container, and desktop preview records."
-            label="Worker environment fixtures"
+            control={<OcStatus label={t("settings.testLab.enabled")} tone="success" />}
+            description={t("settings.testLab.workerEnvironmentFixturesDescription")}
+            label={t("settings.testLab.workerEnvironmentFixtures")}
           />
           <OcSettingsRow {...settingsTargetProps("test.reset")}
             control={(
               <div className="settings-inline-actions">
-                {resetState === "error" ? <OcStatus label="Could not reset" tone="danger" /> : null}
+                {resetState === "error" ? <OcStatus label={t("settings.testLab.couldNotReset")} tone="danger" /> : null}
                 <OcButton disabled={resetState === "resetting"} onClick={() => setConfirmReset(true)} variant="secondary">
-                  {resetState === "resetting" ? "Resetting…" : "Reset"}
+                  {resetState === "resetting" ? t("settings.testLab.resetting") : t("settings.testLab.reset")}
                 </OcButton>
               </div>
             )}
-            description="Clears Test-only layouts, preferences, scheduled fixtures, and gesture mappings. Administrator state is untouched."
-            label="Reset test state"
+            description={t("settings.testLab.resetTestStateDescription")}
+            label={t("settings.testLab.resetTestState")}
           />
         </OcCard>
       </OcGroup>
 
-      <OcGroup title="Surface admission" description="Validation evidence for client surface documents loaded by this process.">
+      <OcGroup title={t("settings.testLab.admissionGroup")} description={t("settings.testLab.admissionGroupDescription")}>
         <OcCard>
-          <FactRow label="Document root" mono value={documentRoot || "Not reported"} />
-          <FactRow label="Admitted" value={String(admitted.length)} />
-          <FactRow label="Refused" value={String(refused.length)} />
-          <FactRow label="Transport errors" value={String(surfaceErrors.length)} />
+          <FactRow label={t("settings.testLab.documentRoot")} mono value={documentRoot || t("settings.connections.notReported")} />
+          <FactRow label={t("settings.testLab.admitted")} value={String(admitted.length)} />
+          <FactRow label={t("settings.testLab.refused")} value={String(refused.length)} />
+          <FactRow label={t("settings.testLab.transportErrors")} value={String(surfaceErrors.length)} />
           {documentVerdicts.slice(0, 8).map((verdict) => (
             <OcSettingsRow
-              control={<OcStatus label={verdict.passed ? "Admitted" : "Refused"} tone={verdict.passed ? "success" : "danger"} />}
+              control={<OcStatus label={verdict.passed ? t("settings.testLab.admitted") : t("settings.testLab.refused")} tone={verdict.passed ? "success" : "danger"} />}
               description={verdict.passed
-                ? `${verdict.details.node_count} nodes · depth ${verdict.details.max_depth} · ${verdict.details.source_digest.slice(0, 12)}`
-                : verdict.details.issues[0]?.message || "The document did not pass admission."}
+                ? t("settings.testLab.verdictLine", { count: verdict.details.node_count, depth: verdict.details.max_depth, digest: verdict.details.source_digest.slice(0, 12) })
+                : verdict.details.issues[0]?.message || t("settings.testLab.notPassed")}
               key={`${verdict.details.source_digest}:${verdict.details.document_id || "unknown"}`}
-              label={verdict.details.document_id || "Unreadable document"}
+              label={verdict.details.document_id || t("settings.testLab.unreadable")}
             />
           ))}
           {surfaceErrors.slice(0, 3).map((error) => (
             <OcSettingsRow
-              control={<OcStatus label="Transport error" tone="danger" />}
+              control={<OcStatus label={t("settings.testLab.transportError")} tone="danger" />}
               description={error}
               key={error}
-              label="Client surface transport"
+              label={t("settings.testLab.transportErrorLabel")}
             />
           ))}
         </OcCard>
@@ -129,15 +131,15 @@ export function TestLabSection({
     >
       <OcDialogHeader
         closeDisabled={resetState === "resetting"}
-        description="This clears all Test-profile preferences, layouts, drafts, fixtures, and gesture mappings. Administrator data and runtime evidence are not changed."
+        description={t("settings.testLab.resetDialogDescription")}
         onClose={() => setConfirmReset(false)}
-        title="Reset all Test data?"
+        title={t("settings.testLab.resetDialogTitle")}
         titleId="test-lab-reset-title"
       />
       <OcDialogFooter>
-        <OcButton disabled={resetState === "resetting"} onClick={() => setConfirmReset(false)} variant="ghost">Cancel</OcButton>
+        <OcButton disabled={resetState === "resetting"} onClick={() => setConfirmReset(false)} variant="ghost">{t("common.cancel")}</OcButton>
         <OcButton disabled={resetState === "resetting"} onClick={resetTestState} tone="danger" variant="primary">
-          {resetState === "resetting" ? "Resetting…" : "Reset Test data"}
+          {resetState === "resetting" ? t("settings.testLab.resetting") : t("settings.testLab.resetTestData")}
         </OcButton>
       </OcDialogFooter>
     </OcDialog>

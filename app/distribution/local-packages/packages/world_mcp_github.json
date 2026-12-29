@@ -11,7 +11,13 @@
     "description": "Work with repositories, code, issues, pull requests and workflows through the GitHub app connected to your ChatGPT account.",
     "developer": "Octopus",
     "category": "plugin",
-    "icon": "github"
+    "icon": "github",
+    "localized": {
+      "zh-Hans": {
+        "name": "GitHub",
+        "description": "通过连接到你的 ChatGPT 账户的 GitHub 应用处理仓库、代码、议题、拉取请求和工作流。"
+      }
+    }
   },
   "required_packages": [
     "world_mcp_example"

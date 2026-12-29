@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { OcButton } from "../../design-system/components";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 type Props = {
   children: ReactNode;
@@ -42,16 +43,35 @@ export class ChatRenderBoundary extends Component<Props, State> {
     if (!error) return this.props.children;
     const detail = `${error.stack || error.message}\n${componentStack}`.trim();
     return (
-      <section className={`chat-render-failure${this.props.compact ? " is-compact" : ""}`} role="alert">
-        <div className="chat-render-failure-copy">
-          <strong>{this.props.title}</strong>
-          <span>{this.props.detail}</span>
-        </div>
-        <div className="chat-render-failure-actions">
-          <OcButton onClick={() => void window.octopusTransport?.copyText(detail)} size="xs" variant="ghost">Copy details</OcButton>
-          <OcButton onClick={() => this.setState({ componentStack: "", error: null })} size="xs" variant="secondary">Try again</OcButton>
-        </div>
-      </section>
+      <ChatRenderFailure
+        compact={this.props.compact}
+        detail={detail}
+        onRetry={() => this.setState({ componentStack: "", error: null })}
+        title={this.props.title}
+        detailText={this.props.detail}
+      />
     );
   }
+}
+
+function ChatRenderFailure({ compact, detail, title, detailText, onRetry }: {
+  compact?: boolean;
+  detail: string;
+  title: string;
+  detailText: string;
+  onRetry: () => void;
+}) {
+  const t = useTranslate();
+  return (
+    <section className={`chat-render-failure${compact ? " is-compact" : ""}`} role="alert">
+      <div className="chat-render-failure-copy">
+        <strong>{title}</strong>
+        <span>{detailText}</span>
+      </div>
+      <div className="chat-render-failure-actions">
+        <OcButton onClick={() => void window.octopusTransport?.copyText(detail)} size="xs" variant="ghost">{t("chat.renderBoundary.copyDetails")}</OcButton>
+        <OcButton onClick={onRetry} size="xs" variant="secondary">{t("chat.renderBoundary.tryAgain")}</OcButton>
+      </div>
+    </section>
+  );
 }

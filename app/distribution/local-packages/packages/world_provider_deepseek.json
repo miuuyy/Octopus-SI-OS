@@ -11,7 +11,13 @@
     "description": "DeepSeek models through a DeepSeek API key.",
     "developer": "DeepSeek",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "DeepSeek",
+        "description": "通过 DeepSeek API Key 使用 DeepSeek 模型。"
+      }
+    }
   },
   "members": [
     {

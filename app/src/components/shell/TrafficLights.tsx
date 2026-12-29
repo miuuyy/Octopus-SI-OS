@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function TrafficLights() {
+  const t = useTranslate();
   const isElectron = Boolean(window.octopusTransport);
   const [customControls, setCustomControls] = useState(false);
   const [chromeHidden, setChromeHidden] = useState(() => document.documentElement.dataset.chromeRevealed === "false");
@@ -25,7 +27,7 @@ export function TrafficLights() {
   return (
     <div className={`app-traffic-lights no-drag${chromeHidden ? " is-chrome-hidden" : ""}`} inert={chromeHidden || undefined}>
       <button
-        aria-label="Close window"
+        aria-label={t("shell.trafficLights.closeWindow")}
         className="app-traffic-light"
         onClick={() => window.octopusTransport?.windowControl("close")}
         type="button"
@@ -35,7 +37,7 @@ export function TrafficLights() {
         </svg>
       </button>
       <button
-        aria-label="Minimize window"
+        aria-label={t("shell.trafficLights.minimizeWindow")}
         className="app-traffic-light"
         onClick={() => window.octopusTransport?.windowControl("minimize")}
         type="button"
@@ -45,7 +47,7 @@ export function TrafficLights() {
         </svg>
       </button>
       <button
-        aria-label="Zoom window"
+        aria-label={t("shell.trafficLights.zoomWindow")}
         className="app-traffic-light"
         onClick={() => window.octopusTransport?.windowControl("zoom")}
         type="button"

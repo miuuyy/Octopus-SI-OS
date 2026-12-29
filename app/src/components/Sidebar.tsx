@@ -56,6 +56,8 @@ import {
   dispatchRenameClientTask,
   dispatchRestoreClientTask,
 } from "../shell/taskActionsMenu";
+import { useTranslate, type Translate } from "../i18n/I18nProvider";
+import { errorText } from "../errorText";
 
 type Props = {
   accessProfile: import("../electron").OctopusClientAccessProfile;
@@ -161,6 +163,7 @@ export function Sidebar({
   inMenu,
   onDone,
 }: Props) {
+  const t = useTranslate();
   const inbox = navigationSection === "inbox";
   const viewScope = JSON.stringify([accessProfile, runtimeHost.home, homeRunId]);
   const [taskView, setTaskView] = useState<{ scope: string; view: TasksView }>({ scope: viewScope, view: activeSurfaceId === "scheduled" ? "scheduled" : "tasks" });
@@ -174,7 +177,7 @@ export function Sidebar({
 
   return (
     <aside className="octopus-sidebar app-shell-left-panel sidebar-page" data-app-shell-left-panel-appearance="content-surface">
-      <nav className="sidebar-foreground-muted flex min-h-0 flex-1 flex-col" aria-label={`${inbox ? "Inbox" : "Tasks"} navigation`} onKeyDown={moveSidebarFocus}>
+      <nav className="sidebar-foreground-muted flex min-h-0 flex-1 flex-col" aria-label={inbox ? t("shell.sidebar.inboxNavigation") : t("shell.sidebar.tasksNavigation")} onKeyDown={moveSidebarFocus}>
         {!inbox ? <TasksViewSwitcher
           value={archivedView ? "archived" : scheduledView ? "scheduled" : "tasks"}
           onChange={(view) => {
@@ -184,7 +187,7 @@ export function Sidebar({
           }}
         /> : null}
         {inbox ? (
-          <div className="sidebar-page-heading"><h1>Inbox</h1></div>
+          <div className="sidebar-page-heading"><h1>{t("shell.sidebar.inbox")}</h1></div>
         ) : null}
         {scheduledView ? <ScheduledSidebar onNavigate={onDone} onOpenTrigger={() => onSurfaceChange("scheduled")} onSelectChat={onSelectChat} /> : <div className="octopus-sidebar-scroll sidebar-page-scroll vertical-scroll-fade-mask flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto px-0 pb-row-x" data-activity={inbox}>
           {inbox ? activityContent : (
@@ -284,6 +287,7 @@ function TaskNavigation({
   onNewChat: (projectId?: string) => void;
   onSearch: () => void;
 }) {
+  const t = useTranslate();
   const projects = projectWorkspace.projects;
   const onProjectsChange = projectWorkspace.updatePresentation;
   useAppErrorToast(projectWorkspace.error);
@@ -462,7 +466,9 @@ function TaskNavigation({
         await projectWorkspace.configureAgentTemplate(value, current.id, current.clientTemplateDigest);
       }
       setAgentDialog(null);
-      appToast.success(agentDialog.mode === "create" ? `${value.name} created` : `${value.name} updated`);
+      appToast.success(agentDialog.mode === "create"
+        ? t("shell.sidebar.created", { name: value.name })
+        : t("shell.sidebar.updated", { name: value.name }));
     } catch (failure) {
       appToast.danger(failure instanceof Error ? failure.message : String(failure));
     }
@@ -482,7 +488,7 @@ function TaskNavigation({
         current.clientTemplateDigest,
       );
       setAgentDialog(null);
-      appToast.info(`${current.name} deleted`);
+      appToast.info(t("shell.sidebar.deleted", { name: current.name }));
     } catch (failure) {
       appToast.danger(failure instanceof Error ? failure.message : String(failure));
     }
@@ -497,10 +503,10 @@ function TaskNavigation({
       }
       setDeletingProjectId("");
       if (receipt) {
-        appToast.info(`${receipt.project.name} deleted`, 8, {
+        appToast.info(t("shell.sidebar.deleted", { name: receipt.project.name }), 8, {
           dedupeKey: `lab-project-delete:${receipt.project.id}`,
           action: {
-            label: "Undo",
+            label: t("shell.sidebar.undo"),
             onSelect: () => {
               void projectWorkspace.restoreProject(receipt).catch((failure) => {
                 appToast.danger(failure instanceof Error ? failure.message : String(failure));
@@ -549,11 +555,11 @@ function TaskNavigation({
     projectWorkspace.rootContext && allowedProjectPolicies(projectWorkspace.templates, projectWorkspace.rootAllowedChildTemplateIds).length > 0,
   );
   const rootProjectUnavailableReason = projectWorkspace.phase === "initial-loading"
-    ? "Loading project policies…"
+    ? t("shell.sidebar.loadingProjectPolicies")
     : projectWorkspace.phase === "failed"
-      ? `Project policies could not be loaded: ${projectWorkspace.error}`
+      ? t("shell.sidebar.projectPoliciesLoadFailed", { error: projectWorkspace.error })
       : !canCreateRootProject
-        ? "The parent has no installed policy available for a new project"
+        ? t("shell.sidebar.noParentPolicyForNewProject")
         : undefined;
   const deletingProject = deletingProjectId ? projectById.get(deletingProjectId) ?? null : null;
   const deletingProjectScopeIds = deletingProject ? clientProjectScopeIds(projects, deletingProject.id) : null;
@@ -561,12 +567,14 @@ function TaskNavigation({
     ? visibleClientAgents(agentDefinitions).filter((preset) => deletingProjectScopeIds.has(preset.projectEeId)).length
     : 0;
   const deleteBlockedReason = deletingProjectAgentCount > 0
-    ? `Move or delete ${deletingProjectAgentCount === 1 ? "its agent" : `its ${deletingProjectAgentCount} agents`} first.`
+    ? deletingProjectAgentCount === 1
+      ? t("shell.sidebar.deleteBlockedAgent_one", { count: deletingProjectAgentCount })
+      : t("shell.sidebar.deleteBlockedAgent_other", { count: deletingProjectAgentCount })
     : deletingProject && accessProfile === "live"
       ? projects.some((project) => project.parentId === deletingProject.id)
-        ? "Move or delete its nested execution environments first."
+        ? t("shell.sidebar.deleteBlockedNested")
         : deletingProject.chatRunIds.length + (deletingProject.readOnlyRunIds?.length ?? 0) > 0
-          ? "Delete every run in this execution environment first, or ask Home to move them."
+          ? t("shell.sidebar.deleteBlockedRuns")
           : ""
       : "";
 
@@ -592,9 +600,9 @@ function TaskNavigation({
           <OctopusTaskRow
             active={false}
             failed={chat.turnState === "failed"}
-            meta={relativeTime(chat.updatedAtMs, now)}
+            meta={relativeTime(chat.updatedAtMs, now, t)}
             onClick={() => {}}
-            scheduledLabel={scheduledLabelForChat(chat, now)}
+            scheduledLabel={scheduledLabelForChat(chat, now, t)}
             title={clientTaskTitle(chat.runId, chat.title, organization)}
             waiting={chat.turnState === "waiting"}
             working={chat.turnState === "working"}
@@ -603,23 +611,23 @@ function TaskNavigation({
       }}
     >
       {archivedView ? (
-        <OctopusNavSection className="px-row-x" title="Archived" titleTrailing={archivedChats.length || undefined}>
+        <OctopusNavSection className="px-row-x" title={t("shell.sidebar.archived")} titleTrailing={archivedChats.length || undefined}>
           {archivedChats.map((chat) => <OctopusTaskRow
-            action={{ glyph: "retry", label: "Restore task", disabled: projectWorkspace.pending, onClick: () => dispatchRestoreClientTask(chat.runId) }}
+            action={{ glyph: "retry", label: t("shell.sidebar.restoreTask"), disabled: projectWorkspace.pending, onClick: () => dispatchRestoreClientTask(chat.runId) }}
             active={chatActive && chat.runId === activeChatRunId}
             key={chat.runId}
             hoverDetails={hoverDetailsByRun.get(chat.runId)}
             hoverScope={hoverScope}
-            meta={relativeTime(chat.updatedAtMs, now)}
+            meta={relativeTime(chat.updatedAtMs, now, t)}
             onClick={() => selectTask(chat.runId)}
             onContextMenu={(event) => openTaskMenu(chat.runId, event)}
             title={clientTaskTitle(chat.runId, chat.title, organization)}
           />)}
           <TaskListState
             empty={archivedChats.length === 0}
-            emptyLabel="No archived tasks"
+            emptyLabel={t("shell.sidebar.noArchivedTasks")}
             error={chatRunListError}
-            loadingLabel="Loading archived tasks…"
+            loadingLabel={t("shell.sidebar.loadingArchivedTasks")}
             onRetry={onRetryChatRuns}
             phase={chatRunsPhase}
           />
@@ -628,7 +636,7 @@ function TaskNavigation({
       <div className="shrink-0 px-row-x">
         <OctopusNavSection
           collapsed={projectsCollapsed}
-          title={<SidebarSectionTitle collapsed={projectsCollapsed} label="Projects" onClick={() => toggleSection("projects", projectsCollapsed)} />}
+          title={<SidebarSectionTitle collapsed={projectsCollapsed} label={t("shell.sidebar.projects")} onClick={() => toggleSection("projects", projectsCollapsed)} />}
         >
           <SidebarDropContainer containerId={PROJECTS_CONTAINER} entity="project" id="sidebar-drop-projects">
             <div className="flex flex-col gap-px">
@@ -641,7 +649,7 @@ function TaskNavigation({
                   >
                     {(dragHandle) => (
                       <OctopusProjectRow
-                        action={{ glyph: "more", label: `Project actions for ${project.name}`, onClick: (event) => openProjectMenu(project.id, event) }}
+                        action={{ glyph: "more", label: t("shell.sidebar.projectActionsFor", { name: project.name }), onClick: (event) => openProjectMenu(project.id, event) }}
                         active={project.id === selectedProjectId}
                         depth={depth}
                         dragHandle={dragHandle}
@@ -678,7 +686,7 @@ function TaskNavigation({
                       <Glyph name="plus" size={13} />
                     </span>
                   </span>
-                  <span className="text-fade-truncate pr-1">Add project</span>
+                  <span className="text-fade-truncate pr-1">{t("shell.sidebar.addProject")}</span>
                 </div>
               </button>
             </div>
@@ -694,14 +702,14 @@ function TaskNavigation({
               appearance="sidebar"
               disabled={!agentCreationAvailable}
               glyph="plus"
-              label={selectedProject ? `Create agent in ${selectedProject.name}` : "Create agent"}
+              label={selectedProject ? t("shell.sidebar.createAgentIn", { name: selectedProject.name }) : t("shell.sidebar.createAgent")}
               onClick={() => setAgentDialog({ mode: "create", presetId: "" })}
             />
           )}
           title={(
             <SidebarSectionTitle
               collapsed={agentsCollapsed}
-              label="Agents"
+              label={t("shell.sidebar.agents")}
               onClick={() => toggleSection("agents", agentsCollapsed)}
             />
           )}
@@ -718,13 +726,13 @@ function TaskNavigation({
                   size={20}
                 />
               )}
-              meta={agentTaskMeta(preset, taskChats)}
+              meta={agentTaskMeta(preset, taskChats, t)}
               onClick={() => setAgentDialog({ mode: "edit", presetId: preset.id })}
             />
           ))}
           {visibleAgentPresets.length === 0 ? (
             <div className="p-2 text-base text-token-description-foreground opacity-50">
-              {selectedProject ? "No agents in this project" : "No agents yet"}
+              {selectedProject ? t("shell.sidebar.noAgentsInProject") : t("shell.sidebar.noAgentsYet")}
             </div>
           ) : null}
         </OctopusNavSection>
@@ -739,7 +747,7 @@ function TaskNavigation({
         {pinnedChats.length > 0 ? (
           <OctopusNavSection
             collapsed={pinnedCollapsed}
-            title={<SidebarSectionTitle collapsed={pinnedCollapsed} label="Pinned" onClick={() => toggleSection("pinned", pinnedCollapsed)} />}
+            title={<SidebarSectionTitle collapsed={pinnedCollapsed} label={t("shell.sidebar.pinned")} onClick={() => toggleSection("pinned", pinnedCollapsed)} />}
           >
             <SidebarSortableList items={pinnedChats.map((chat) => sidebarItemDndId("chat", chat.runId))}>
               {pinnedChats.map((chat) => (
@@ -749,18 +757,18 @@ function TaskNavigation({
                   key={chat.runId}
                 >
                   <OctopusTaskRow
-                    action={{ glyph: "more", label: `Task actions for ${clientTaskTitle(chat.runId, chat.title, organization)}`, onClick: (event) => openTaskMenu(chat.runId, event) }}
+                    action={{ glyph: "more", label: t("shell.sidebar.taskActionsFor", { title: clientTaskTitle(chat.runId, chat.title, organization) }), onClick: (event) => openTaskMenu(chat.runId, event) }}
                     active={chatActive && chat.runId === activeChatRunId}
                     failed={chat.turnState === "failed"}
                     hoverDetails={hoverDetailsByRun.get(chat.runId)}
                     hoverDisabled={draggingSidebarItem}
                     hoverScope={hoverScope}
-                    meta={relativeTime(chat.updatedAtMs, now)}
+                    meta={relativeTime(chat.updatedAtMs, now, t)}
                     onClick={() => selectTask(chat.runId)}
                     onContextMenu={(event) => openTaskMenu(chat.runId, event)}
                     onDoubleClick={() => dispatchRenameClientTask(chat.runId)}
-                    scheduledLabel={scheduledLabelForChat(chat, now)}
-                    subtitle={taskSubtitle(chat)}
+                    scheduledLabel={scheduledLabelForChat(chat, now, t)}
+                    subtitle={taskSubtitle(chat, t)}
                     title={clientTaskTitle(chat.runId, chat.title, organization)}
                     unread={clientTaskUnread(chat, organization)}
                     waiting={chat.turnState === "waiting"}
@@ -779,14 +787,14 @@ function TaskNavigation({
           collapsed={tasksCollapsed}
           titleActions={(
             <div className="flex items-center gap-0.5">
-              <OcIconButton appearance="sidebar" glyph="newTask" label={selectedProject ? `New task in ${selectedProject.name}` : "New task"} onClick={() => onNewChat(selectedProjectId || undefined)} />
-              <OcIconButton appearance="sidebar" glyph="search" label="Search tasks" onClick={onSearch} />
+              <OcIconButton appearance="sidebar" glyph="newTask" label={selectedProject ? t("shell.sidebar.newTaskIn", { name: selectedProject.name }) : t("shell.sidebar.newTask")} onClick={() => onNewChat(selectedProjectId || undefined)} />
+              <OcIconButton appearance="sidebar" glyph="search" label={t("shell.sidebar.searchTasks")} onClick={onSearch} />
             </div>
           )}
           title={(
             <SidebarSectionTitle
               collapsed={tasksCollapsed}
-              label="Tasks"
+              label={t("shell.sidebar.tasks")}
               onOptions={(anchor) => {
                 const rect = anchor.getBoundingClientRect();
                 setSortMenu({
@@ -806,18 +814,18 @@ function TaskNavigation({
                 key={chat.runId}
               >
                 <OctopusTaskRow
-                  action={{ glyph: "more", label: `Task actions for ${clientTaskTitle(chat.runId, chat.title, organization)}`, onClick: (event) => openTaskMenu(chat.runId, event) }}
+                  action={{ glyph: "more", label: t("shell.sidebar.taskActionsFor", { title: clientTaskTitle(chat.runId, chat.title, organization) }), onClick: (event) => openTaskMenu(chat.runId, event) }}
                   active={chatActive && chat.runId === activeChatRunId}
                   failed={chat.turnState === "failed"}
                   hoverDetails={hoverDetailsByRun.get(chat.runId)}
                   hoverDisabled={draggingSidebarItem}
                   hoverScope={hoverScope}
-                  meta={relativeTime(chat.updatedAtMs, now)}
+                  meta={relativeTime(chat.updatedAtMs, now, t)}
                   onClick={() => selectTask(chat.runId)}
                   onContextMenu={(event) => openTaskMenu(chat.runId, event)}
                   onDoubleClick={() => dispatchRenameClientTask(chat.runId)}
-                  scheduledLabel={scheduledLabelForChat(chat, now)}
-                  subtitle={taskSubtitle(chat)}
+                  scheduledLabel={scheduledLabelForChat(chat, now, t)}
+                  subtitle={taskSubtitle(chat, t)}
                   title={clientTaskTitle(chat.runId, chat.title, organization)}
                   unread={clientTaskUnread(chat, organization)}
                   waiting={chat.turnState === "waiting"}
@@ -829,10 +837,10 @@ function TaskNavigation({
           <TaskListState
             empty={visibleChats.length === 0}
             emptyLabel={selectedProject
-              ? "No tasks in this project"
-              : taskChats.length === 0 ? "No tasks yet" : "All visible tasks are pinned"}
+              ? t("shell.sidebar.noTasksInProject")
+              : taskChats.length === 0 ? t("shell.sidebar.noTasksYet") : t("shell.sidebar.allTasksPinned")}
             error={chatRunListError}
-            loadingLabel="Loading tasks…"
+            loadingLabel={t("shell.sidebar.loadingTasks")}
             onRetry={onRetryChatRuns}
             phase={chatRunsPhase}
           />
@@ -863,11 +871,13 @@ function TaskNavigation({
         open={Boolean(projectDialog)}
         parent={dialogParentContext}
         runtimeBacked={accessProfile === "live"}
-        submitLabel={projectDialog?.mode === "edit" ? "Save" : "Create project"}
+        submitLabel={projectDialog?.mode === "edit" ? t("shell.sidebar.save") : t("shell.sidebar.createProject")}
         templateOptions={dialogTemplateOptions}
         title={projectDialog?.mode === "edit"
-          ? "Edit project"
-          : dialogParentContext ? `New project in ${dialogParentContext.displayName}` : "Create project"}
+          ? t("shell.sidebar.editProject")
+          : dialogParentContext
+            ? t("shell.sidebar.newProjectIn", { name: dialogParentContext.displayName })
+            : t("shell.sidebar.createProject")}
         onCancel={() => setProjectDialog(null)}
         onSubmit={submitProjectDialog}
       />
@@ -928,14 +938,14 @@ function TaskNavigation({
   );
 }
 
-function agentTaskMeta(preset: ClientAgentDefinition, runs: readonly ChatRun[]): string {
+function agentTaskMeta(preset: ClientAgentDefinition, runs: readonly ChatRun[], t: Translate): string {
   const taskCount = new Set(runs.flatMap((run) => (
     run.eeId === preset.projectEeId
     && (run.workerChoiceInterfaceId || run.workerInterfaceId) === preset.workerInterfaceId
       ? [run.runId]
       : []
   ))).size;
-  return `${taskCount} ${taskCount === 1 ? "task" : "tasks"}`;
+  return t(taskCount === 1 ? "shell.sidebar.agentTaskCount_one" : "shell.sidebar.agentTaskCount_other", { count: taskCount });
 }
 
 function ProjectActionsMenu({
@@ -956,22 +966,23 @@ function ProjectActionsMenu({
   onEdit: (projectId: string) => void;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const t = useTranslate();
   useFloatingMenu(Boolean(menu && project), menuRef, onClose, menu);
 
   if (!menu || !project) return null;
   return createPortal(
     <OcMenuSurface
-      aria-label={`Actions for ${project.name}`}
+      aria-label={t("shell.sidebar.projectActionsAria", { name: project.name })}
       data-settings-layer="true"
       className="fixed z-[100] w-52"
       role="menu"
       style={{ left: menu.left, top: menu.top } as CSSProperties}
       surfaceRef={menuRef}
     >
-      <OcMenuItem disabled={!canCreateInside} label="New project inside" leadingIcon="plus" onClick={() => onCreateInside(project)} role="menuitem" />
-      <OcMenuItem label="Edit project" leadingIcon="edit" onClick={() => onEdit(project.id)} role="menuitem" />
+      <OcMenuItem disabled={!canCreateInside} label={t("shell.sidebar.newProjectInside")} leadingIcon="plus" onClick={() => onCreateInside(project)} role="menuitem" />
+      <OcMenuItem label={t("shell.sidebar.editProject")} leadingIcon="edit" onClick={() => onEdit(project.id)} role="menuitem" />
       <OcMenuSeparator />
-      <OcMenuItem label="Delete project" leadingIcon="trash" onClick={() => onDelete(project.id)} role="menuitem" tone="danger" />
+      <OcMenuItem label={t("shell.sidebar.deleteProject")} leadingIcon="trash" onClick={() => onDelete(project.id)} role="menuitem" tone="danger" />
     </OcMenuSurface>,
     document.body,
   );
@@ -989,29 +1000,30 @@ function TaskSortMenu({
   onSelect: (sortMode: ClientTaskSortMode) => void;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const t = useTranslate();
   useFloatingMenu(Boolean(menu), menuRef, onClose, menu);
 
   if (!menu) return null;
   return createPortal(
     <OcMenuSurface
-      aria-label="Task sidebar options"
+      aria-label={t("shell.sidebar.taskSidebarOptions")}
       data-settings-layer="true"
       className="task-actions-menu fixed z-[100] w-[236px]"
       role="menu"
       style={{ left: menu.left, top: menu.top } as CSSProperties}
       surfaceRef={menuRef}
     >
-      <OcMenuSectionLabel>Sort by</OcMenuSectionLabel>
+      <OcMenuSectionLabel>{t("shell.sidebar.sortBy")}</OcMenuSectionLabel>
       <OcMenuItem
         aria-checked={sortMode === "recent"}
-        label="Last updated"
+        label={t("shell.sidebar.sortLastUpdated")}
         onClick={() => onSelect("recent")}
         role="menuitemradio"
         selected={sortMode === "recent"}
       />
       <OcMenuItem
         aria-checked={sortMode === "manual"}
-        label="Manual order"
+        label={t("shell.sidebar.sortManualOrder")}
         onClick={() => onSelect("manual")}
         role="menuitemradio"
         selected={sortMode === "manual"}
@@ -1039,6 +1051,7 @@ function ProjectDeleteDialog({
   onDelete: () => void;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const t = useTranslate();
   if (!open || !project) return null;
   return (
     <OcDialog
@@ -1049,16 +1062,16 @@ function ProjectDeleteDialog({
       panelClassName="p-5"
       size="compact"
     >
-        <OcDialogHeader className="p-0" title="Delete project?" titleId="octopus-project-delete-title" />
+        <OcDialogHeader className="p-0" title={t("shell.sidebar.deleteProjectTitle")} titleId="octopus-project-delete-title" />
         <p className="mt-2 text-base text-token-description-foreground">
           {runtimeBacked
-            ? `“${project.name}” is a real execution environment. Deleting the project removes that EE record; its ledger history remains.`
-            : `“${project.name}” will be removed from this local workspace.`}
+            ? t("shell.sidebar.deleteProjectRuntimeBody", { name: project.name })
+            : t("shell.sidebar.deleteProjectLocalBody", { name: project.name })}
         </p>
         {blockedReason ? <p className="mt-2 text-sm text-token-error-foreground">{blockedReason}</p> : null}
         <OcDialogFooter className="mt-5 min-h-0 border-0 p-0">
-          <OcButton buttonRef={cancelRef} onClick={onCancel} variant="ghost">Cancel</OcButton>
-          <OcButton disabled={busy || Boolean(blockedReason)} onClick={onDelete} tone="danger" variant="primary">Delete</OcButton>
+          <OcButton buttonRef={cancelRef} onClick={onCancel} variant="ghost">{t("shell.sidebar.cancel")}</OcButton>
+          <OcButton disabled={busy || Boolean(blockedReason)} onClick={onDelete} tone="danger" variant="primary">{t("shell.sidebar.delete")}</OcButton>
         </OcDialogFooter>
     </OcDialog>
   );
@@ -1096,6 +1109,7 @@ function ProjectDialog({
   onSubmit: (value: ProjectDialogValue) => Promise<void>;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const t = useTranslate();
   const [name, setName] = useState("");
   const [sourceFolders, setSourceFolders] = useState<string[]>([]);
   const [icon, setIcon] = useState<string>(PROJECT_ICON_OPTIONS[0]);
@@ -1148,26 +1162,26 @@ function ProjectDialog({
             <OcDialogHeader className="p-0 pb-3" closeDisabled={busy} onClose={onCancel} title={title} titleId="octopus-project-name-title" />
             {runtimeBacked && creating ? (
               <div className="flex w-full flex-col gap-2 pt-3 first:pt-0">
-                <span className="text-base text-token-foreground">Parent project</span>
+                <span className="text-base text-token-foreground">{t("shell.sidebar.parentProject")}</span>
                 <div className="flex min-w-0 items-center gap-3 rounded-xl border border-token-border bg-token-main-surface-primary px-3 py-2.5">
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-token-foreground/5 text-token-icon-foreground">
                     <Glyph name="folder" size={16} />
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-base text-token-foreground">{parent?.displayName || "Unavailable"}</span>
+                    <span className="truncate text-base text-token-foreground">{parent?.displayName || t("shell.sidebar.unavailable")}</span>
                     <span className="truncate text-sm text-token-description-foreground">
-                      {parent ? "This project stays within its parent’s permissions" : "Choose a valid parent before creating this project"}
+                      {parent ? t("shell.sidebar.parentPermissionNotice") : t("shell.sidebar.chooseValidParent")}
                     </span>
                   </span>
                 </div>
               </div>
             ) : null}
             <div className="flex w-full flex-col gap-2 pt-3 first:pt-0">
-              <label className="text-base text-token-foreground" htmlFor="octopus-project-name">Project name</label>
+              <label className="text-base text-token-foreground" htmlFor="octopus-project-name">{t("shell.sidebar.projectName")}</label>
               <div className="flex items-center gap-2">
                 <ProjectAppearancePicker
                   disabled={busy}
-                  iconOptions={PROJECT_ICON_OPTIONS.map((option) => ({ id: option, label: `Use ${option}`, icon: <Glyph name={option} size={20} /> }))}
+                  iconOptions={PROJECT_ICON_OPTIONS.map((option) => ({ id: option, label: t("shell.sidebar.useIcon", { name: option }), icon: <Glyph name={option} size={20} /> }))}
                   onColorChange={setColor}
                   onIconChange={setIcon}
                   projectName={name}
@@ -1179,9 +1193,9 @@ function ProjectDialog({
                   className="min-w-0 flex-1"
                   id="octopus-project-name"
                   inputRef={inputRef}
-                  label="Project name"
+                  label={t("shell.sidebar.projectName")}
                   onChange={(event) => setName(event.currentTarget.value)}
-                  placeholder="Copenhagen Trip"
+                  placeholder={t("shell.sidebar.projectNamePlaceholder")}
                   value={name}
                 />
               </div>
@@ -1191,28 +1205,28 @@ function ProjectDialog({
               <div className="flex w-full flex-col gap-2 pt-3 first:pt-0">
                 <OcSelect
                   id="octopus-project-template"
-                  label="Project policy"
+                  label={t("shell.sidebar.projectPolicy")}
                   onChange={setTemplateName}
                   options={templateOptions.map((option) => ({
                     value: option.id,
                     label: option.label,
                     description: option.description || undefined,
                   }))}
-                  placeholder="Choose a policy"
+                  placeholder={t("shell.sidebar.choosePolicy")}
                   showLabel
                   stretch
                   value={templateName}
                 />
                 {selectedPolicy ? (
                   <details className="text-sm leading-5 text-token-description-foreground">
-                    <summary className="cursor-pointer">Policy source and limits</summary>
-                    <p className="mt-2 break-words">Source: {selectedPolicy.source}</p>
+                    <summary className="cursor-pointer">{t("shell.sidebar.policySourceAndLimits")}</summary>
+                    <p className="mt-2 break-words">{t("shell.sidebar.policySource", { source: selectedPolicy.source })}</p>
                     <p>{selectedPolicy.inheritsParentPolicy
-                      ? "Access follows the parent’s policy through the existing Project template. Nested projects use that same template."
+                      ? t("shell.sidebar.policyInheritsParent")
                       : selectedPolicy.goal}</p>
-                    <p>All parent restrictions still apply. Creation is checked against the formed child policy.</p>
+                    <p>{t("shell.sidebar.policyParentRestrictions")}</p>
                   </details>
-                ) : <p className="text-sm leading-5 text-token-description-foreground">Choose an installed policy allowed by the parent.</p>}
+                ) : <p className="text-sm leading-5 text-token-description-foreground">{t("shell.sidebar.chooseInstalledPolicy")}</p>}
               </div>
             ) : null}
             <div className="flex w-full flex-col pt-3 first:pt-0">
@@ -1220,8 +1234,8 @@ function ProjectDialog({
                 <Glyph className="icon-base mr-3 shrink-0 text-token-description-foreground" name="lightbulb" size={21} />
                 <p className="text-sm text-pretty text-token-description-foreground">
                   {runtimeBacked && creating
-                    ? `Tasks in this project stay within ${parent?.displayName || "the parent"}’s permissions. A preset can restrict them further; it never grants extra access.`
-                    : "Projects group tasks around one goal. Select a project to focus its tasks; select it again to see everything."}
+                    ? t("shell.sidebar.projectPermissionTip", { name: parent?.displayName || t("shell.sidebar.theParent") })
+                    : t("shell.sidebar.projectGoalTip")}
                 </p>
               </aside>
             </div>
@@ -1232,7 +1246,9 @@ function ProjectDialog({
                   type="submit"
                   variant="primary"
                 >
-                  {busy ? creating ? "Creating…" : "Saving…" : submitLabel}
+                  {busy
+                    ? creating ? t("shell.sidebar.creating") : t("shell.sidebar.saving")
+                    : submitLabel}
                 </OcButton>
             </OcDialogFooter>
           </form>
@@ -1256,6 +1272,7 @@ function TaskListState({
   phase: ProjectionResourcePhase;
 }) {
   const [retrying, setRetrying] = useState(false);
+  const t = useTranslate();
   if (phase === "initial-loading") return empty ? <OcLoadingRows label={loadingLabel} /> : null;
   return (
     <>
@@ -1263,13 +1280,14 @@ function TaskListState({
       {phase === "failed" || phase === "degraded" ? (
         <ProjectionResourceIssue
           className="mt-1"
-          detail={error}
+          detail={errorText(error, t)}
           onRetry={() => {
             setRetrying(true);
             void onRetry().finally(() => setRetrying(false));
           }}
+          rawDetail={error}
           retrying={retrying}
-          title={phase === "failed" ? "Tasks could not be loaded" : "Tasks could not be refreshed"}
+          title={phase === "failed" ? t("shell.sidebar.tasksLoadFailed") : t("shell.sidebar.tasksRefreshFailed")}
         />
       ) : null}
     </>
@@ -1394,18 +1412,26 @@ function orderProjects(projects: ClientChatProject[], orderIds: string[]): Clien
   return [...ordered, ...projectById.values()];
 }
 
-function taskSubtitle(chat: ChatRun): string {
-  const messages = `${chat.messageCount} ${chat.messageCount === 1 ? "message" : "messages"}`;
-  const lineage = chat.writable ? chat.continuedFrom ? "continued run" : "run" : "read-only run";
-  return `${lineage}, ${messages}${chat.providerInterfaceId ? `, ${chat.providerInterfaceId}` : ""}`;
+function taskSubtitle(chat: ChatRun, t: Translate): string {
+  const messages = t(chat.messageCount === 1 ? "shell.sidebar.messageCount_one" : "shell.sidebar.messageCount_other", { count: chat.messageCount });
+  const lineage = chat.writable
+    ? chat.continuedFrom ? t("shell.sidebar.continuedRun") : t("shell.sidebar.run")
+    : t("shell.sidebar.readOnlyRun");
+  return t(chat.providerInterfaceId ? "shell.sidebar.taskSubtitleWithProvider" : "shell.sidebar.taskSubtitle", {
+    lineage,
+    messages,
+    provider: chat.providerInterfaceId ?? "",
+  });
 }
 
-function scheduledLabelForChat(chat: ChatRun, now: number): string {
+function scheduledLabelForChat(chat: ChatRun, now: number, t: Translate): string {
   if (chat.turnState !== "idle" || !chat.nextScheduledAtMs || chat.nextScheduledAtMs <= now) return "";
   const at = new Date(chat.nextScheduledAtMs);
   const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const sameDay = at.toDateString() === new Date(now).toDateString();
-  return `Scheduled · ${sameDay ? time : `${at.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`}`;
+  return t("shell.sidebar.scheduledAt", {
+    time: sameDay ? time : `${at.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`,
+  });
 }
 
 function useSidebarClock(): number {
@@ -1442,13 +1468,13 @@ function moveSidebarFocus(event: KeyboardEvent<HTMLElement>): void {
   rows[next]?.focus();
 }
 
-function relativeTime(ms: number, now = Date.now()): string {
+function relativeTime(ms: number, now: number, t: Translate): string {
   if (!ms) return "";
   const delta = Math.max(0, now - ms);
   const minutes = Math.floor(delta / 60_000);
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1) return t("shell.sidebar.timeNow");
+  if (minutes < 60) return t("shell.sidebar.timeMinutes", { count: minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  return `${Math.floor(hours / 24)}d`;
+  if (hours < 24) return t("shell.sidebar.timeHours", { count: hours });
+  return t("shell.sidebar.timeDays", { count: Math.floor(hours / 24) });
 }

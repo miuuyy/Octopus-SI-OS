@@ -2,8 +2,10 @@ const fs = require("node:fs/promises");
 const { constants } = require("node:fs");
 const path = require("node:path");
 const { collectSupportReport, supportReportText, supportIssueUrl } = require("./clientSupportReport.cjs");
+const { mainTranslate } = require("../shared/i18n/messages.ts");
 
-function createClientSupportHost({ app, BrowserWindow, ipcMain, dialog, clipboard, shell, home, application, accessStatus, runtime, progress, devUrl }) {
+function createClientSupportHost({ app, BrowserWindow, ipcMain, dialog, clipboard, shell, home, application, accessStatus, runtime, progress, devUrl,
+  translate = (key, params) => mainTranslate("en", key, params) }) {
   const windows = new Map();
   function entry(event) {
     const value = windows.get(event.sender.id);
@@ -33,8 +35,8 @@ function createClientSupportHost({ app, BrowserWindow, ipcMain, dialog, clipboar
     let savedHome = request.source === "current" || profile(value) !== "live" ? null : value.savedHome;
     if (request.source === "choose") {
       const selected = await dialog.showOpenDialog(value.win, {
-        title: "Choose a saved Octopus Home", buttonLabel: "Use this Home",
-        message: "Select the Home you kept when the problem occurred. Octopus will only read it.",
+        title: translate("dialog.chooseSavedHome"), buttonLabel: translate("dialog.useThisHome"),
+        message: translate("dialog.chooseSavedHomeMessage"),
         defaultPath: path.dirname(activeHome), properties: ["openDirectory", "showHiddenFiles"],
       });
       if (selected.canceled || selected.filePaths.length !== 1) return null;
@@ -63,9 +65,9 @@ function createClientSupportHost({ app, BrowserWindow, ipcMain, dialog, clipboar
     const value = entry(event);
     const text = snapshot(value, request);
     const selected = await dialog.showSaveDialog(value.win, {
-      title: "Save problem report",
+      title: translate("dialog.saveProblemReport"),
       defaultPath: path.join(app.getPath("downloads"), `Octopus-report-${value.report.report_id}.txt`),
-      filters: [{ name: "Text report", extensions: ["txt"] }],
+      filters: [{ name: translate("dialog.textReportFilter"), extensions: ["txt"] }],
     });
     if (selected.canceled || !selected.filePath) return { saved: false };
     snapshot(value, request);
@@ -89,7 +91,7 @@ function createClientSupportHost({ app, BrowserWindow, ipcMain, dialog, clipboar
     const existing = [...windows.values()].find((value) => value.token === token && !value.win.isDestroyed());
     if (existing) { existing.win.show(); existing.win.focus(); return; }
     const win = new BrowserWindow({
-      title: "Report a Problem", width: 660, height: 750, minWidth: 520, minHeight: 560,
+      title: translate("dialog.reportProblem"), width: 660, height: 750, minWidth: 520, minHeight: 560,
       backgroundColor: "#181818", show: false, autoHideMenuBar: true,
       webPreferences: { preload: path.join(__dirname, "supportPreload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
@@ -100,7 +102,7 @@ function createClientSupportHost({ app, BrowserWindow, ipcMain, dialog, clipboar
     win.once("ready-to-show", () => { win.show(); win.focus(); });
     const loaded = devUrl ? win.loadURL(new URL("support.html", devUrl).href) : win.loadFile(path.join(__dirname, "..", "dist", "support.html"));
     void loaded.catch(async () => {
-      await dialog.showMessageBox(win, { type: "error", title: "Problem report unavailable", message: "The report window could not load.", detail: "Client logs remain in the selected Home's client/logs directory. See Troubleshooting in the Help menu." });
+      await dialog.showMessageBox(win, { type: "error", title: translate("dialog.reportUnavailableTitle"), message: translate("dialog.reportUnavailableMessage"), detail: translate("dialog.reportUnavailableDetail") });
       win.destroy();
     });
   }

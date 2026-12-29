@@ -2,6 +2,7 @@ import { motion, type MotionValue } from "motion/react";
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { restoreModalFocus } from "../../design-system/modalFocus";
 import { clientDialogOwnsCommands } from "../../keyboardShortcuts";
+import { useTranslate } from "../../i18n/I18nProvider";
 import { PanelResizeHandle, useAnimatedPanelSize } from "./PanelResizeHandle";
 
 const DEFAULT_SECONDARY_WIDTH_PERCENT = 34;
@@ -48,6 +49,7 @@ export function WorkspacePaneManager({
   primaryPaneRole = "primary",
   onPrimaryBlockedChange,
 }: Props) {
+  const t = useTranslate();
   const rootRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLElement>(null);
   const secondaryRef = useRef<HTMLElement>(null);
@@ -148,12 +150,12 @@ export function WorkspacePaneManager({
       ref={rootRef}
       data-pane-manager-id={managerId}
     >
-      <section aria-hidden={primaryBlocked || undefined} className="workspace-pane workspace-pane-primary" aria-label="Primary workspace" data-pane-role={primaryPaneRole} inert={primaryBlocked || undefined} ref={primaryRef} tabIndex={-1}>
+      <section aria-hidden={primaryBlocked || undefined} className="workspace-pane workspace-pane-primary" aria-label={t("shell.workspacePaneManager.primaryWorkspace")} data-pane-role={primaryPaneRole} inert={primaryBlocked || undefined} ref={primaryRef} tabIndex={-1}>
         {primary}
       </section>
       {secondaryOpen || resizing ? (
           <motion.aside
-            aria-label="Secondary workspace"
+            aria-label={t("shell.workspacePaneManager.secondaryWorkspace")}
             className="workspace-pane workspace-pane-secondary"
             aria-hidden={!secondaryOpen || undefined}
             inert={!secondaryOpen || undefined}
@@ -164,7 +166,7 @@ export function WorkspacePaneManager({
           >
             {!secondaryFocused && !compactOverlay ? (
               <PanelResizeHandle
-                ariaLabel="Resize secondary pane"
+                ariaLabel={t("shell.workspacePaneManager.resizeSecondary")}
                 className="workspace-pane-separator"
                 defaultSize={clampWidth(containerSize.width * DEFAULT_SECONDARY_WIDTH_PERCENT / 100, limits)}
                 edge="left"
@@ -177,7 +179,7 @@ export function WorkspacePaneManager({
                   setResizing(next);
                   setLiveWidth(next ? resolvedWidth : null);
                 }}
-                title="Drag to resize · double-click to reset"
+                title={t("shell.workspacePaneManager.resizeHint")}
                 value={resolvedWidth}
               />
             ) : null}

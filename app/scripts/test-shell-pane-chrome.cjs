@@ -82,10 +82,20 @@ test("More tools groups task roots and connections while retaining exact targets
   };
   visit(source); assert(expression);
   const code = ts.transpileModule(`return (${expression.getText(source)})();`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const projectActions = Function("workerEnvironmentActions", "workerEnvironmentActionRunIds", "paneShortcut", "visibleSurfaces", "browserAvailable", code);
-  const actions = projectActions(projected, ["run-a"], () => undefined, [], true);
+  const projectActions = Function("workerEnvironmentActions", "workerEnvironmentActionRunIds", "paneShortcut", "visibleSurfaces", "browserAvailable", "t", code);
+  const catalogFile = path.join(__dirname, "../src/i18n/catalog.ts");
+  const catalogModule = { exports: {} };
+  Function("exports", "require", "module", ts.transpileModule(fs.readFileSync(catalogFile, "utf8"), { fileName: catalogFile, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(catalogModule.exports, require, catalogModule);
+  const englishCatalog = catalogModule.exports.catalogs.en;
+  const english = (key, params) => {
+    const template = englishCatalog[key];
+    if (!template) return key;
+    if (!params) return template;
+    return template.replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match));
+  };
+  const actions = projectActions(projected, ["run-a"], () => undefined, [], true, english);
   assert.equal(actions.find(action => action.id === "operator:browser").title, "Browser");
-  assert.ok(!projectActions(projected, ["run-a"], () => undefined, [], false).some(action => action.id === "operator:browser"));
+  assert.ok(!projectActions(projected, ["run-a"], () => undefined, [], false, english).some(action => action.id === "operator:browser"));
   const selected = [], root = createRoot(document.getElementById("root"));
   await renderLauncher(root, actions, id => selected.push(id));
   const menu = () => document.querySelector('[role="menu"][aria-label="More tools"]');

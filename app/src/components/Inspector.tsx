@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AdmittedClientSurfaceDocument } from "../client-surfaces/types";
 import { inspectorTabs } from "../data/topology";
+import type { MessageKey } from "../i18n/catalog";
+import { useTranslate, type Translate } from "../i18n/I18nProvider";
+import { statusText } from "../statusText";
 import type {
   DetailRow,
   EnvironmentNode,
@@ -28,12 +31,22 @@ type Props = {
 
 type InspectorTab = (typeof inspectorTabs)[number];
 
+const inspectorTabKeys: Record<InspectorTab, MessageKey> = {
+  Overview: "inspector.tab.overview",
+  Runs: "inspector.tab.runs",
+  Environments: "inspector.tab.environments",
+  Interfaces: "inspector.tab.interfaces",
+  Policy: "inspector.tab.policy",
+  "Event Log": "inspector.tab.eventLog",
+};
+
 type ResolvedSelection =
   | { kind: "environment"; environment: EnvironmentNode }
   | { kind: "run"; environment: EnvironmentNode; run: RunProjection }
   | { kind: "interface"; summary: InterfaceSummary };
 
 export function Inspector({ snapshot, selection, onSelect, onClose, surfaces = [] }: Props) {
+  const t = useTranslate();
   const [activeTab, setActiveTab] = useState<InspectorTab>("Overview");
   const resolved = useMemo(() => resolveSelection(snapshot, selection), [snapshot, selection]);
 
@@ -60,7 +73,7 @@ export function Inspector({ snapshot, selection, onSelect, onClose, surfaces = [
                 onClick={() => setActiveTab(tab)}
                 key={tab}
               >
-                {tab}
+                {t(inspectorTabKeys[tab])}
               </button>
             ))}
           </div>
@@ -70,7 +83,7 @@ export function Inspector({ snapshot, selection, onSelect, onClose, surfaces = [
           )}
         </>
       ) : snapshot.projection.mode === "connecting" ? (
-        <OctopusLoadingState className="surface-content-loading-state" label="Loading topology" />
+        <OctopusLoadingState className="surface-content-loading-state" label={t("inspector.loadingTopology")} />
       ) : (
         <EmptyInspector projectionLabel={snapshot.projection.label} projectionDetail={snapshot.projection.detail} />
       )}
@@ -79,16 +92,20 @@ export function Inspector({ snapshot, selection, onSelect, onClose, surfaces = [
 }
 
 function InspectorHead({ resolved, onClose }: { resolved: ResolvedSelection; onClose: () => void }) {
+  const t = useTranslate();
   const title = resolved.kind === "environment"
     ? resolved.environment.name
     : resolved.kind === "interface"
       ? resolved.summary.id
       : resolved.run.worker;
   const subtitle = resolved.kind === "environment"
-    ? resolved.environment.statusLabel
+    ? statusText(resolved.environment.status, t)
     : resolved.kind === "interface"
-      ? `${resolved.summary.type} interface`
-      : `${resolved.run.statusLabel} / ${resolved.environment.name}`;
+      ? t("inspector.head.interfaceSubtitle", { type: resolved.summary.type })
+      : t("inspector.head.runSubtitle", {
+        status: statusText(resolved.run.status, t),
+        environment: resolved.environment.name,
+      });
   const accent = resolved.kind === "environment"
     ? resolved.environment.accent
     : resolved.kind === "interface"
@@ -104,7 +121,7 @@ function InspectorHead({ resolved, onClose }: { resolved: ResolvedSelection; onC
         </span>
       </div>
       <div className="inspector-actions">
-        <button className="chat-rail-icon" type="button" onClick={onClose} aria-label="Reset selection" title="Reset selection">
+        <button className="chat-rail-icon" type="button" onClick={onClose} aria-label={t("inspector.head.resetSelection")} title={t("inspector.head.resetSelection")}>
           <Glyph name="close" size={14} />
         </button>
       </div>
@@ -125,6 +142,7 @@ function InspectorPanel({
   onSelect: (selection: SelectionRef) => void;
   surfaces: AdmittedClientSurfaceDocument[];
 }) {
+  const t = useTranslate();
   if (activeTab === "Runs") {
     return resolved.kind === "environment"
       ? <EnvironmentRuns environment={resolved.environment} onSelect={onSelect} />
@@ -149,7 +167,7 @@ function InspectorPanel({
   if (activeTab === "Policy") {
     return (
       <PanelScroll>
-        <JsonBlock title="Policy JSON" data={resolved.kind === "environment" ? resolved.environment.policyJson : resolved.run.policyJson} />
+        <JsonBlock title={t("inspector.json.policy")} data={resolved.kind === "environment" ? resolved.environment.policyJson : resolved.run.policyJson} />
       </PanelScroll>
     );
   }
@@ -180,22 +198,23 @@ function EnvironmentOverview({
   childEnvironments: EnvironmentNode[];
   onSelect: (selection: SelectionRef) => void;
 }) {
+  const t = useTranslate();
   return (
     <PanelScroll>
       <section className="inspector-section">
-        <h2>Goal</h2>
+        <h2>{t("inspector.section.goal")}</h2>
         <p>{environment.goal}</p>
         <StatsTable rows={environment.stats} />
       </section>
 
       <section className="inspector-section">
-        <h2>Runs</h2>
+        <h2>{t("inspector.section.runs")}</h2>
         <RunList runs={environment.runs} onSelect={onSelect} />
       </section>
 
       {childEnvironments.length > 0 ? (
         <section className="inspector-section">
-          <h2>Child environments</h2>
+          <h2>{t("inspector.section.childEnvironments")}</h2>
           <div className="child-env-list">
             {childEnvironments.map((child) => (
               <button
@@ -207,7 +226,7 @@ function EnvironmentOverview({
                 <Glyph name="ee" size={13} />
                 <span>
                   <strong>{child.name}</strong>
-                  <small> · {child.runs.length} run{child.runs.length === 1 ? "" : "s"}</small>
+                  <small> · {t(child.runs.length === 1 ? "inspector.childEnv.runCount_one" : "inspector.childEnv.runCount_other", { count: child.runs.length })}</small>
                 </span>
                 <i className="chevron">›</i>
               </button>
@@ -216,19 +235,19 @@ function EnvironmentOverview({
         </section>
       ) : null}
 
-      <JsonBlock title="Projection JSON" data={environment.runtimeJson} />
+      <JsonBlock title={t("inspector.json.projection")} data={environment.runtimeJson} />
 
       <section className="inspector-section">
-        <h2>Interfaces</h2>
-        <DetailList rows={environment.interfaces} empty="no interfaces projected for this EE" onSelect={onSelect} />
+        <h2>{t("inspector.section.interfaces")}</h2>
+        <DetailList rows={environment.interfaces} empty={t("inspector.empty.interfacesForEnvironment")} onSelect={onSelect} />
       </section>
 
       <section className="inspector-section">
-        <h2>Workers / bindings</h2>
+        <h2>{t("inspector.section.workersBindings")}</h2>
         <TokenRows
           groups={[
-            { label: "Workers", rows: environment.workers },
-            { label: "Bindings", rows: environment.bindings },
+            { label: t("inspector.tokens.workers"), rows: environment.workers },
+            { label: t("inspector.section.bindings"), rows: environment.bindings },
           ]}
         />
       </section>
@@ -239,34 +258,36 @@ function EnvironmentOverview({
 }
 
 function RunOverview({ environment, run, onSelect }: { environment: EnvironmentNode; run: RunProjection; onSelect: (selection: SelectionRef) => void }) {
+  const t = useTranslate();
   return (
     <PanelScroll>
       <section className="inspector-section">
-        <h2>Goal</h2>
+        <h2>{t("inspector.section.goal")}</h2>
         <p>{run.goal}</p>
         <StatsTable rows={run.stats} />
       </section>
 
       <section className="inspector-section">
-        <h2>Checkpoints</h2>
+        <h2>{t("inspector.section.checkpoints")}</h2>
         <CheckpointList run={run} />
       </section>
 
       <section className="inspector-section">
-        <h2>Interfaces</h2>
-        <DetailList rows={run.interfaces} empty="no bound interfaces projected for this run" onSelect={onSelect} />
+        <h2>{t("inspector.section.interfaces")}</h2>
+        <DetailList rows={run.interfaces} empty={t("inspector.empty.boundInterfacesForRun")} onSelect={onSelect} />
       </section>
 
-      <JsonBlock title="Projection JSON" data={{ ...run.runtimeJson, environment: environment.name }} />
+      <JsonBlock title={t("inspector.json.projection")} data={{ ...run.runtimeJson, environment: environment.name }} />
     </PanelScroll>
   );
 }
 
 function EnvironmentRuns({ environment, onSelect }: { environment: EnvironmentNode; onSelect: (selection: SelectionRef) => void }) {
+  const t = useTranslate();
   return (
     <PanelScroll>
       <section className="inspector-section">
-        <h2>Active runs</h2>
+        <h2>{t("inspector.section.activeRuns")}</h2>
         <RunList runs={environment.runs} onSelect={onSelect} />
       </section>
     </PanelScroll>
@@ -274,10 +295,11 @@ function EnvironmentRuns({ environment, onSelect }: { environment: EnvironmentNo
 }
 
 function RunCheckpoints({ run }: { run: RunProjection }) {
+  const t = useTranslate();
   return (
     <PanelScroll>
       <section className="inspector-section">
-        <h2>Checkpoints</h2>
+        <h2>{t("inspector.section.checkpoints")}</h2>
         <CheckpointList run={run} />
       </section>
     </PanelScroll>
@@ -289,18 +311,19 @@ function WorkerEnvironmentsPanel({ projections, surfaces }: {
   surfaces: AdmittedClientSurfaceDocument[];
 }) {
   const activeCount = projections.filter((projection) => projection.live).length;
+  const t = useTranslate();
   return (
     <PanelScroll>
       <section className="inspector-section">
         <header className="inspector-section-title">
-          <h2>Worker environments</h2>
-          {projections.length ? <span>{activeCount ? `${activeCount} active` : `${projections.length} projected`}</span> : null}
+          <h2>{t("inspector.section.workerEnvironments")}</h2>
+          {projections.length ? <span>{activeCount ? t("inspector.workerEnvironments.activeCount", { count: activeCount }) : t("inspector.workerEnvironments.projectedCount", { count: projections.length })}</span> : null}
         </header>
         {projections.length ? (
           <div className="inspector-worker-environment-previews">
             {projections.map((projection) => (
               <button
-                aria-label={`Open ${projection.label || projection.id} in the side panel`}
+                aria-label={t("inspector.workerEnvironments.openAria", { name: projection.label || projection.id })}
                 className="inspector-worker-environment-open"
                 key={projection.id}
                 onClick={() => dispatchOpenWorkerEnvironmentPane(defaultWorkerEnvironmentPaneTarget(projection, surfaces))}
@@ -310,45 +333,48 @@ function WorkerEnvironmentsPanel({ projections, surfaces }: {
               </button>
             ))}
           </div>
-        ) : <EmptyRow>no formed Worker Environment projected</EmptyRow>}
+        ) : <EmptyRow>{t("inspector.empty.workerEnvironments")}</EmptyRow>}
       </section>
     </PanelScroll>
   );
 }
 
 function InterfacesPanel({ rows, bindings, artifacts, onSelect }: { rows: DetailRow[]; bindings: DetailRow[]; artifacts: DetailRow[]; onSelect?: (selection: SelectionRef) => void }) {
+  const t = useTranslate();
   return (
     <PanelScroll>
       <section className="inspector-section">
-        <h2>Interfaces</h2>
-        <DetailList rows={rows} empty="no interfaces projected" onSelect={onSelect} />
+        <h2>{t("inspector.section.interfaces")}</h2>
+        <DetailList rows={rows} empty={t("inspector.empty.interfaces")} onSelect={onSelect} />
       </section>
       <section className="inspector-section">
-        <h2>Bindings</h2>
-        <DetailList rows={bindings} empty="no bindings projected" />
+        <h2>{t("inspector.section.bindings")}</h2>
+        <DetailList rows={bindings} empty={t("inspector.empty.bindings")} />
       </section>
       <section className="inspector-section">
-        <h2>Artifacts</h2>
-        <DetailList rows={artifacts} empty="no artifacts projected" />
+        <h2>{t("inspector.section.artifacts")}</h2>
+        <DetailList rows={artifacts} empty={t("inspector.empty.artifacts")} />
       </section>
     </PanelScroll>
   );
 }
 
 function EventLogPanel({ events, marks }: { events: EventLogRow[]; marks: DetailRow[] }) {
+  const t = useTranslate();
   return (
     <PanelScroll>
       <EventLogCompact events={events} />
       <section className="inspector-section">
-        <h2>Marks</h2>
-        <DetailList rows={marks} empty="no marks projected" />
+        <h2>{t("inspector.section.marks")}</h2>
+        <DetailList rows={marks} empty={t("inspector.empty.marks")} />
       </section>
     </PanelScroll>
   );
 }
 
 function CheckpointList({ run }: { run: RunProjection }) {
-  if (run.checkpoints.length === 0) return <EmptyRow>no checkpoint rows projected for this run</EmptyRow>;
+  const t = useTranslate();
+  if (run.checkpoints.length === 0) return <EmptyRow>{t("inspector.empty.checkpoints")}</EmptyRow>;
   return (
     <div className="checkpoint-cards">
       {run.checkpoints.map((checkpoint) => {
@@ -358,7 +384,7 @@ function CheckpointList({ run }: { run: RunProjection }) {
           <div className="checkpoint-card" key={checkpoint.id}>
             <div className="checkpoint-card-head">
               <strong>{checkpoint.label}</strong>
-              <small className="checkpoint-io">Input ↔ Output</small>
+              <small className="checkpoint-io">{t("inspector.checkpoint.inputOutput")}</small>
               <span className="checkpoint-when">
                 {checkpoint.time ? <span>{checkpoint.time}</span> : null}
                 <i className={`status-dot ${checkpointAccent(checkpoint.status)}`} />
@@ -366,12 +392,12 @@ function CheckpointList({ run }: { run: RunProjection }) {
             </div>
             <div className="checkpoint-bindings">
               <div>
-                <span className="group">Artifact Bindings</span>
-                {artifactChips.length ? artifactChips.map((chip) => <i title={chip} key={chip}>{chip}</i>) : <em>none projected</em>}
+                <span className="group">{t("inspector.checkpoint.artifactBindings")}</span>
+                {artifactChips.length ? artifactChips.map((chip) => <i title={chip} key={chip}>{chip}</i>) : <em>{t("inspector.empty.noneProjected")}</em>}
               </div>
               <div>
-                <span className="group">Interface Bindings</span>
-                {interfaceChips.length ? interfaceChips.map((chip) => <i title={chip} key={chip}>{chip}</i>) : <em>none projected</em>}
+                <span className="group">{t("inspector.checkpoint.interfaceBindings")}</span>
+                {interfaceChips.length ? interfaceChips.map((chip) => <i title={chip} key={chip}>{chip}</i>) : <em>{t("inspector.empty.noneProjected")}</em>}
               </div>
             </div>
           </div>
@@ -392,7 +418,8 @@ function dedupeChips(values: Array<string | undefined>): string[] {
 }
 
 function RunList({ runs, onSelect }: { runs: RunProjection[]; onSelect: (selection: SelectionRef) => void }) {
-  if (runs.length === 0) return <EmptyRow>no active runs projected for this EE</EmptyRow>;
+  const t = useTranslate();
+  if (runs.length === 0) return <EmptyRow>{t("inspector.empty.activeRuns")}</EmptyRow>;
   return (
     <div className="run-list">
       {runs.map((run) => (
@@ -401,10 +428,10 @@ function RunList({ runs, onSelect }: { runs: RunProjection[]; onSelect: (selecti
             <strong>{run.worker}</strong>
             <small>{run.goal}</small>
             <small className="run-counts">
-              {run.checkpoints.length} checkpoint{run.checkpoints.length === 1 ? "" : "s"} · {run.bindings.length} interface binding{run.bindings.length === 1 ? "" : "s"} · {run.artifacts.length} artifact{run.artifacts.length === 1 ? "" : "s"}
+              {t(run.checkpoints.length === 1 ? "inspector.runList.checkpoints_one" : "inspector.runList.checkpoints_other", { count: run.checkpoints.length })} · {t(run.bindings.length === 1 ? "inspector.runList.bindings_one" : "inspector.runList.bindings_other", { count: run.bindings.length })} · {t(run.artifacts.length === 1 ? "inspector.runList.artifacts_one" : "inspector.runList.artifacts_other", { count: run.artifacts.length })}
             </small>
           </span>
-          <em>{run.statusLabel.toLowerCase()} {run.runningFor}</em>
+          <em>{statusText(run.status, t).toLowerCase()} {run.runningFor}</em>
         </button>
       ))}
     </div>
@@ -412,13 +439,14 @@ function RunList({ runs, onSelect }: { runs: RunProjection[]; onSelect: (selecti
 }
 
 function TokenRows({ groups }: { groups: Array<{ label: string; rows: DetailRow[] }> }) {
+  const t = useTranslate();
   return (
     <div className="token-groups">
       {groups.map((group) => (
         <div className="token-group" key={group.label}>
           <span>{group.label}</span>
           <div className="token-line">
-            {group.rows.length === 0 ? <em>none</em> : group.rows.map((row) => <span key={`${group.label}:${row.name}`}>{row.name}</span>)}
+            {group.rows.length === 0 ? <em>{t("inspector.empty.none")}</em> : group.rows.map((row) => <span key={`${group.label}:${row.name}`}>{row.name}</span>)}
           </div>
         </div>
       ))}
@@ -463,27 +491,28 @@ function DetailList({ rows, empty, onSelect }: { rows: DetailRow[]; empty: strin
 
 // Interface card: the registry's own words — what it is, where it is bound, its descriptor.
 function InterfaceOverview({ summary, snapshot, onSelect }: { summary: InterfaceSummary; snapshot: TopologySnapshot; onSelect: (selection: SelectionRef) => void }) {
+  const t = useTranslate();
   return (
     <PanelScroll>
       <section className="inspector-section">
-        <h2>Interface</h2>
+        <h2>{t("inspector.section.interface")}</h2>
         <StatsTable rows={[
-          { label: "Type", value: summary.type },
-          { label: "Source", value: summary.source },
-          ...(summary.status ? [{ label: "Mode", value: summary.status }] : []),
+          { label: t("inspector.interface.type"), value: summary.type },
+          { label: t("inspector.interface.source"), value: summary.source },
+          ...(summary.status ? [{ label: t("inspector.interface.mode"), value: summary.status }] : []),
           ...(summary.artifactTransfer && summary.artifactTransfer.status !== "not_declared"
             ? [{
-              label: "Artifact hand-in",
-              value: interfaceArtifactTransferValue(summary.artifactTransfer),
+              label: t("inspector.interface.artifactHandIn"),
+              value: interfaceArtifactTransferValue(summary.artifactTransfer, t),
               tone: interfaceArtifactTransferTone(summary.artifactTransfer),
             }]
             : []),
-          { label: "Bound in", value: summary.boundIn.length ? String(summary.boundIn.length) : "not bound" },
+          { label: t("inspector.interface.boundIn"), value: summary.boundIn.length ? String(summary.boundIn.length) : t("inspector.interface.notBound") },
         ]} />
       </section>
       {summary.boundIn.length ? (
         <section className="inspector-section">
-          <h2>Bound in zones</h2>
+          <h2>{t("inspector.section.boundInZones")}</h2>
           <div className="child-env-list">
             {summary.boundIn.map((name) => {
               const environment = snapshot.environments.find((env) => env.name === name);
@@ -504,7 +533,7 @@ function InterfaceOverview({ summary, snapshot, onSelect }: { summary: Interface
           </div>
         </section>
       ) : null}
-      <JsonBlock title="Descriptor" data={summary.descriptor} />
+      <JsonBlock title={t("inspector.json.descriptor")} data={summary.descriptor} />
     </PanelScroll>
   );
 }
@@ -522,8 +551,12 @@ function StatsTable({ rows, dense = false }: { rows: StatRow[]; dense?: boolean 
   );
 }
 
-function interfaceArtifactTransferValue(transfer: NonNullable<InterfaceSummary["artifactTransfer"]>): string {
-  if (transfer.status === "policy_denied") return "policy denied";
+function interfaceArtifactTransferValue(transfer: NonNullable<InterfaceSummary["artifactTransfer"]>, t: Translate): string {
+  if (transfer.status === "policy_denied") return t("inspector.interface.transferPolicyDenied");
+  if (transfer.status === "ready") return t("inspector.interface.transferReady");
+  if (transfer.status === "unavailable") return t("inspector.interface.transferUnavailable");
+  if (transfer.status === "unbound") return t("inspector.interface.transferUnbound");
+  if (transfer.status === "unknown") return t("inspector.interface.transferUnknown");
   return transfer.status;
 }
 
@@ -548,10 +581,11 @@ function JsonBlock({ title, data }: { title: string; data: Record<string, unknow
 }
 
 function EventLogCompact({ events }: { events: EventLogRow[] }) {
+  const t = useTranslate();
   return (
     <section className="inspector-section event-log-section">
-      <h2>Recent events</h2>
-      {events.length === 0 ? <EmptyRow>no event log rows projected</EmptyRow> : (
+      <h2>{t("inspector.section.recentEvents")}</h2>
+      {events.length === 0 ? <EmptyRow>{t("inspector.empty.events")}</EmptyRow> : (
         <div className="event-list">
           {events.map((event, index) => (
             <div className="event-row" key={`${event.time}:${event.label}:${index}`}>

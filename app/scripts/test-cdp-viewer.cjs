@@ -5,6 +5,20 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { EventEmitter } = require("node:events");
 
+const ts = require("typescript");
+const catalogEntry = path.join(__dirname, "../src/i18n/catalog.ts");
+const catalogModule = { exports: {} };
+Function("exports", "require", "module", ts.transpileModule(fs.readFileSync(catalogEntry, "utf8"),
+  { fileName: catalogEntry, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+)(catalogModule.exports, require, catalogModule);
+const englishCatalog = catalogModule.exports.catalogs.en;
+const formatEnglish = (key, params) => {
+  const template = englishCatalog[key];
+  if (!template) return key;
+  if (!params) return template;
+  return template.replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match));
+};
+const i18nStub = { useTranslate: () => (key, params) => formatEnglish(key, params), useI18n: () => ({ locale: "en", t: (key, params) => formatEnglish(key, params) }) };
 function fixture(sourcePath = path.join(__dirname, "../electron/cdpViewer.cjs"), clockStep = 100) {
   const sockets = [];
   const methods = [];
@@ -97,6 +111,8 @@ async function browserLeafCheck(coordinates) {
   assert.equal(source.diagnostics.length, 0);
   vm.runInNewContext(source.outputText, { module, exports: module.exports, window: dom.window, Image: FrameImage, Node: dom.window.Node, crypto: require("node:crypto").webcrypto,
     require: (name) => name.startsWith("react") ? require(name) : name.endsWith(".css") ? {} : name.endsWith("browserCoordinates.mjs") ? coordinates
+      : name.endsWith("i18n/catalog") ? catalogModule.exports
+      : name.endsWith("i18n/I18nProvider") ? i18nStub
       : name.endsWith("projectionClient") ? { formatProjectionError: (error) => error.message }
       : name.endsWith("IconGlyphs") ? { Glyph: () => null }
       : name.endsWith("components") ? { OcButton: "button", OcMenuItem: "button", OcMenuSurface: "div", OcIconButton: ({ label, glyph, appearance, ...props }) => React.createElement("button", { ...props, "aria-label": label }) }

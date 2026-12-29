@@ -11,7 +11,13 @@
     "description": "Sign in with your ChatGPT account and use its models through the declared Octopus provider.",
     "developer": "OpenAI",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "ChatGPT",
+        "description": "使用你的 ChatGPT 账户登录，并通过声明的 Octopus 提供方使用其模型。"
+      }
+    }
   },
   "members": [
     {

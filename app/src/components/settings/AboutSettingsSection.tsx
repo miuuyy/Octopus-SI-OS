@@ -10,7 +10,9 @@ import { SettingsHeading } from "./SettingsHeading";
 import { OpenSourceLicensesDialog } from "./OpenSourceLicensesDialog";
 
 import { FactRow, useDeclaredProviders } from "./SettingsProviderState";
+import { useTranslate } from "../../i18n/I18nProvider";
 export function AboutSection() {
+  const t = useTranslate();
   const providerState = useDeclaredProviders();
   const generation = useProjectionGeneration();
   const [info, setInfo] = useState<OctopusAppInfo | null>(null);
@@ -138,47 +140,49 @@ export function AboutSection() {
   const updateRateLimited = Boolean(updateRetryAt && updateRetryAt > updateNow);
   const updateDescription = updateState?.status === "available"
     ? windows
-      ? `Octopus ${updateState.version} is available. Download the Windows installer and quit Octopus before running it.`
-      : `Octopus ${updateState.version} is available on GitHub Releases.`
+      ? t("settings.about.updateAvailableWindows", { version: updateState.version })
+      : t("settings.about.updateAvailableMac", { version: updateState.version })
     : updateState?.status === "up-to-date"
-      ? `Octopus ${updateState.currentVersion} is up to date.`
+      ? t("settings.about.updateCurrent", { version: updateState.currentVersion })
       : updateState?.status === "error"
-        ? `${updateState.message}${updateRateLimited && updateRetryAt ? ` Retry after ${new Date(updateRetryAt).toLocaleTimeString()}.` : ""}`
+        ? updateRateLimited && updateRetryAt
+          ? t("settings.about.updateErrorRetry", { message: updateState.message, time: new Date(updateRetryAt).toLocaleTimeString() })
+          : updateState.message
         : !info?.isPackaged
-          ? "Development build. Update checks are available in the installed app."
+          ? t("settings.about.updateDevelopmentNote")
           : windows
-            ? "Check GitHub Releases for a newer Windows installer."
-            : "Checks GitHub Releases for newer verified macOS builds.";
+            ? t("settings.about.updateCheckWindows")
+            : t("settings.about.updateCheckMac");
 
   return (
     <section className="settings-section">
       <SettingsHeading
-        description="Application facts, diagnostics, and local client state."
-        title="About & Diagnostics"
+        description={t("settings.about.description")}
+        title={t("settings.section.about")}
       />
 
-      <OcGroup title="Application" description="Read-only facts reported by the current desktop process.">
+      <OcGroup title={t("settings.about.applicationGroup")} description={t("settings.about.applicationGroupDescription")}>
         <OcCard>
-          <FactRow label="Application" value={info?.name ?? "Not reported in this environment"} />
-          <FactRow label="Version" value={info ? `${info.version}${info.isPackaged ? "" : " · development"}` : "Not reported"} />
-          <FactRow label="Platform" value={windows ? "Windows" : info?.platform ?? "Not reported"} />
+          <FactRow label={t("settings.about.application")} value={info?.name ?? t("settings.connections.notReportedEnvironment")} />
+          <FactRow label={t("settings.about.version")} value={info ? (info.isPackaged ? info.version : t("settings.connections.versionDevelopment", { version: info.version })) : t("settings.connections.notReported")} />
+          <FactRow label={t("settings.about.platform")} value={windows ? t("settings.about.windowsPlatform") : info?.platform ?? t("settings.connections.notReported")} />
           <OcSettingsRow {...settingsTargetProps("about.update-channel")}
             control={(
               <div className="settings-inline-actions">
                 {updateState?.status === "available" ? (
                   <>
                     {!windows ? <OcButton onClick={() => void startAppUpdate()} size="sm" variant="primary">
-                      Update to v{updateState.version}
+                      {t("settings.about.updateToVersion", { version: updateState.version })}
                     </OcButton> : null}
                     <OcButton onClick={() => void openReleases(updateState.releaseUrl)} size="sm" variant={windows ? "primary" : "secondary"}>
-                      {windows ? "Open release page" : "Release notes"}
+                      {windows ? t("settings.about.openReleasePage") : t("settings.about.releaseNotes")}
                     </OcButton>
                   </>
                 ) : (
                   <>
-                    {updateState?.status === "up-to-date" ? <OcStatus label="Up to date" tone="success" /> : null}
-                    {updateState?.status === "error" ? <OcStatus label="Check failed" tone="warning" /> : null}
-                    {!info?.isPackaged ? <OcStatus label="Development build" tone="neutral" /> : null}
+                    {updateState?.status === "up-to-date" ? <OcStatus label={t("settings.about.upToDate")} tone="success" /> : null}
+                    {updateState?.status === "error" ? <OcStatus label={t("settings.about.checkFailed")} tone="warning" /> : null}
+                    {!info?.isPackaged ? <OcStatus label={t("settings.about.developmentBuild")} tone="neutral" /> : null}
                     {info?.isPackaged ? (
                       <OcButton
                         disabled={updateBusy || updateRateLimited}
@@ -186,92 +190,94 @@ export function AboutSection() {
                         size="sm"
                         variant="secondary"
                       >
-                        {updateBusy ? "Checking…" : "Check for updates"}
+                        {updateBusy ? t("settings.about.checking") : t("settings.about.checkForUpdates")}
                       </OcButton>
                     ) : null}
                     <OcButton onClick={() => void openReleases(updateState?.releasePageUrl)} size="sm" variant="ghost">
-                      Releases
+                      {t("settings.about.releases")}
                     </OcButton>
                   </>
                 )}
               </div>
             )}
             description={updateDescription}
-            label="Updates"
+            label={t("settings.about.updates")}
           />
           <OcSettingsRow {...settingsTargetProps("about.licenses")}
-            control={<OcButton onClick={() => setLicensesOpen(true)} size="sm" variant="secondary">View</OcButton>}
-            description="Production dependency licenses and notices generated from the packaged renderer graph."
-            label="Open-source licenses"
+            control={<OcButton onClick={() => setLicensesOpen(true)} size="sm" variant="secondary">{t("settings.about.view")}</OcButton>}
+            description={t("settings.about.licensesDescription")}
+            label={t("settings.licenses.title")}
           />
         </OcCard>
       </OcGroup>
 
-      <OcGroup title="Diagnostics" description="Snapshot facts for support and debugging.">
+      <OcGroup title={t("settings.about.diagnosticsGroup")} description={t("settings.about.diagnosticsGroupDescription")}>
         <OcCard>
           <OcSettingsRow {...settingsTargetProps("about.diagnostics")}
-            control={<OcButton onClick={() => void openReport()}>Report a problem…</OcButton>}
-            description="Review, save or copy diagnostics, then open a GitHub issue draft."
-            label="Diagnostics report"
+            control={<OcButton onClick={() => void openReport()}>{t("settings.about.reportProblem")}</OcButton>}
+            description={t("settings.about.diagnosticsReportDescription")}
+            label={t("settings.about.diagnosticsReport")}
           />
           <OcSettingsRow
             control={(
               <div className="settings-inline-actions">
-                {doctorState === "complete" ? <OcStatus label={doctorReport?.findings.length ? `${doctorReport.findings.length} finding${doctorReport.findings.length === 1 ? "" : "s"}` : "Passed"} tone={doctorReport?.findings.length ? "warning" : "success"} /> : null}
+                {doctorState === "complete" ? <OcStatus label={doctorReport?.findings.length
+                  ? t(doctorReport.findings.length === 1 ? "settings.about.findingCount_one" : "settings.about.findingCount_other", { count: doctorReport.findings.length })
+                  : t("settings.about.passed")} tone={doctorReport?.findings.length ? "warning" : "success"} /> : null}
                 <OcButton disabled={doctorState === "running"} onClick={() => void runDoctor()}>
-                  {doctorState === "running" ? "Inspecting…" : "Run doctor"}
+                  {doctorState === "running" ? t("settings.about.inspecting") : t("settings.about.runDoctor")}
                 </OcButton>
               </div>
             )}
-            description="Reads run, ledger, package ownership, receipts, and bound context digests without changing Octopus Home."
-            label="Doctor"
+            description={t("settings.about.doctorDescription")}
+            label={t("settings.about.doctor")}
           />
           {doctorReport?.findings.map((finding) => (
             <div className="mx-4 my-2 rounded-xl border border-token-border-default bg-token-main-surface-secondary px-4 py-3 text-sm" key={`${finding.code}:${finding.subject}`}>
               <div className="font-medium text-token-foreground">{finding.code} · {finding.subject}</div>
               <div className="mt-1 text-token-text-secondary">{finding.reason}</div>
-              <div className="mt-2 text-token-text-secondary"><span className="font-medium text-token-foreground">Next manual step:</span> {finding.next_step}</div>
+              <div className="mt-2 text-token-text-secondary"><span className="font-medium text-token-foreground">{t("settings.about.nextManualStep")}</span> {finding.next_step}</div>
             </div>
           ))}
           <OcSettingsRow {...settingsTargetProps("about.logs")}
             control={(
               <div className="settings-inline-actions">
-                {logsState === "opened" ? <OcStatus label="Opened" tone="success" /> : null}
+                {logsState === "opened" ? <OcStatus label={t("settings.about.opened")} tone="success" /> : null}
                 <OcButton disabled={logsState === "opening"} onClick={() => void openLogs()}>
-                  {logsState === "opening" ? "Opening…" : "Open logs"}
+                  {logsState === "opening" ? t("settings.about.opening") : t("settings.about.openLogs")}
                 </OcButton>
               </div>
             )}
-            description="Opens the local rotating JSONL log written by the desktop client."
-            label="Logs"
+            description={t("settings.about.logsDescription")}
+            label={t("settings.about.logs")}
           />
-          <FactRow label="Projection generation" value={String(generation)} />
+          <FactRow label={t("settings.about.projectionGeneration")} value={String(generation)} />
         </OcCard>
       </OcGroup>
 
-      <OcGroup title="Runtime facts" description="Read-only facts projected from the desktop and registry.">
+      <OcGroup title={t("settings.about.runtimeFactsGroup")} description={t("settings.about.runtimeFactsGroupDescription")}>
         <OcCard>
-          <FactRow label="Octopus home" mono value={defaults?.octopusHome || "Not resolved"} />
-          <FactRow label="Active registry" mono value={defaults?.registryRoot || providerState.registryRoot || "Not resolved"} />
-          <FactRow label="Runtime state" mono value={defaults?.stateRoot || "Not resolved"} />
-          <FactRow label="Movement ledger" mono value={defaults?.ledgerPath || "Not resolved"} />
-          <FactRow label="Source checkout" mono value={defaults?.repoRoot || providerState.repoRoot || "Not resolved"} />
-          <FactRow label="Desktop default endpoint" mono value={defaults?.endpoint || "Not reported"} />
+          <FactRow label={t("settings.connections.octopusHome")} mono value={defaults?.octopusHome || t("settings.connections.notResolved")} />
+          <FactRow label={t("settings.connections.activeRegistry")} mono value={defaults?.registryRoot || providerState.registryRoot || t("settings.connections.notResolved")} />
+          <FactRow label={t("settings.connections.runtimeState")} mono value={defaults?.stateRoot || t("settings.connections.notResolved")} />
+          <FactRow label={t("settings.connections.movementLedger")} mono value={defaults?.ledgerPath || t("settings.connections.notResolved")} />
+          <FactRow label={t("settings.connections.sourceCheckout")} mono value={defaults?.repoRoot || providerState.repoRoot || t("settings.connections.notResolved")} />
+          <FactRow label={t("settings.connections.desktopEndpoint")} mono value={defaults?.endpoint || t("settings.connections.notReported")} />
         </OcCard>
       </OcGroup>
 
-      <OcGroup title="Welcome" description="The welcome flow is client state, not runtime state.">
+      <OcGroup title={t("settings.about.welcomeGroup")} description={t("settings.about.welcomeGroupDescription")}>
         <OcCard>
           <OcSettingsRow {...settingsTargetProps("about.welcome")}
             control={(
               <div className="settings-inline-actions">
-                {welcomeState === "ready" ? <OcStatus label="Ready for next launch" tone="success" /> : null}
-                {welcomeState === "error" ? <OcStatus label="Could not reset" tone="danger" /> : null}
-                <OcButton onClick={resetWelcome} variant="secondary">Show on next launch</OcButton>
+                {welcomeState === "ready" ? <OcStatus label={t("settings.about.readyForNextLaunch")} tone="success" /> : null}
+                {welcomeState === "error" ? <OcStatus label={t("settings.about.couldNotReset")} tone="danger" /> : null}
+                <OcButton onClick={resetWelcome} variant="secondary">{t("settings.about.showOnNextLaunch")}</OcButton>
               </div>
             )}
-            description="Clears the local completion marker. The welcome window will appear the next time the app launches."
-            label="Welcome window"
+            description={t("settings.about.welcomeDescription")}
+            label={t("settings.about.welcomeWindow")}
           />
         </OcCard>
       </OcGroup>

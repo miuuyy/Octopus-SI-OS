@@ -11,7 +11,13 @@
     "description": "Claude models billed to your Anthropic API key.",
     "developer": "Anthropic",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Anthropic API",
+        "description": "使用你的 Anthropic API Key 计费的 Claude 模型。"
+      }
+    }
   },
   "members": [
     {

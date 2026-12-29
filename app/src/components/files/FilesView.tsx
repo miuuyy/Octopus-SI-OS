@@ -23,6 +23,7 @@ import {
 import { Glyph } from "../IconGlyphs";
 import { OctopusSpinner } from "../navigation/OctopusSpinner";
 import { OctopusFileTree, OctopusFilterField, OctopusPanelNote, octopusTreeAncestors } from "../OctopusSurface";
+import { useTranslate } from "../../i18n/I18nProvider";
 import { PanelResizeHandle, useAnimatedPanelSize } from "../shell/PanelResizeHandle";
 import { FilesCodeEditor } from "./FilesCodeEditor";
 import { FilesBreadcrumb } from "./FilesBreadcrumb";
@@ -58,6 +59,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
   target?: FilesOpenTarget;
 }) {
   ensureFilesPane(paneKey, target, initialSnapshot);
+  const t = useTranslate();
   const subscribe = useCallback((listener: () => void) => subscribeFilesPane(paneKey, listener), [paneKey]);
   const getState = useCallback(() => readFilesPane(paneKey), [paneKey]);
   const paneState = useSyncExternalStore(subscribe, getState);
@@ -176,7 +178,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
     if (pendingExternalTargetRef.current?.key === incomingTargetKey) return;
     pendingExternalTargetRef.current = { key: incomingTargetKey, target };
     externalTargetPromptRef.current = true;
-    requestDiscard("Discard unsaved changes and open another file?", () => {
+    requestDiscard(t("files.files.discardOpenAnother"), () => {
       const pending = pendingExternalTargetRef.current;
       if (pending) acceptExternalTarget(pending.target, true);
     });
@@ -190,12 +192,12 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
     }
     if (accessProfile === "watch") {
       setRoots([]);
-      setTreeError("Remote host files are not exposed in read-only Watcher mode.");
+      setTreeError(t("files.files.watcherHidden"));
       return;
     }
     const transport = window.octopusTransport;
     if (!transport?.osFileRoots) {
-      setTreeError("The desktop Files bridge is unavailable.");
+      setTreeError(t("files.files.bridgeUnavailable"));
       return;
     }
     let cancelled = false;
@@ -204,7 +206,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
       setRoots(response.roots);
       const current = readFilesPane(paneKey).snapshot;
       if (current.rootId && !filesRootMatches(current, response.roots)) {
-        setTreeError("The admitted Files root changed. The current document and unsaved draft were retained.");
+        setTreeError(t("files.files.rootChanged"));
         return;
       }
       if (!current.rootId && response.roots[0] && !paneLocked()) {
@@ -300,7 +302,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
     hydratedTargetRef.current = activeTargetKey;
     const location = resolveFileTarget(activeTarget, roots);
     if (!location) {
-      setFileError("The selected file is outside the admitted Files roots.");
+      setFileError(t("files.files.outsideRoots"));
       return;
     }
     if (location.rootId !== rootId) {
@@ -388,7 +390,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
       return;
     }
     if (dirty && !force) {
-      requestDiscard("Discard unsaved changes and open another file?", () => void openFile(path, true));
+      requestDiscard(t("files.files.discardOpenAnother"), () => void openFile(path, true));
       return;
     }
     const transport = window.octopusTransport;
@@ -422,7 +424,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
     if (fileLoading) return false;
     const saved = await saveFilesPane(paneKey, window.octopusTransport);
     if (!hasFilesPane(paneKey)) return saved;
-    if (saved) appToast.success(`Saved ${readFilesPane(paneKey).snapshot.file?.name ?? "file"}`);
+    if (saved) appToast.success(t("files.files.saved", { name: readFilesPane(paneKey).snapshot.file?.name ?? t("files.files.fileFallback") }));
     else if (readFilesPane(paneKey).error) appToast.danger(readFilesPane(paneKey).error);
     return saved;
   }
@@ -435,7 +437,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
     }
     if (!file) return;
     if (dirty) {
-      requestDiscard("Discard unsaved changes and reload this file?", () => void refreshFileForced());
+      requestDiscard(t("files.files.discardReload"), () => void refreshFileForced());
       return;
     }
     await refreshFileForced();
@@ -489,7 +491,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
     if (saving || locked) return;
     if (nextRootId === rootId) return;
     if (dirty) {
-      requestDiscard("Discard unsaved changes and switch file roots?", () => setRootId(nextRootId));
+      requestDiscard(t("files.files.discardSwitchRoots"), () => setRootId(nextRootId));
       return;
     }
     setRootId(nextRootId);
@@ -535,7 +537,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
 
   return (
     <section className="os-files-view" inert={locked || undefined} ref={viewRef}>
-      <nav aria-label="File path" className="os-files-header">
+      <nav aria-label={t("files.files.pathAria")} className="os-files-header">
         <FilesBreadcrumb
           label={artifactTarget ? activeArtifactPreview?.file.filename || artifactTarget.label : undefined}
           onSelectFile={(requestedRootId, path) => { if (activeRootRef.current === requestedRootId) void openFile(path); }}
@@ -543,15 +545,15 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
           root={selectedRoot}
         />
         <div className="os-files-path-actions">
-          <OcIconButton disabled={artifactTarget ? !activeArtifactPreview : !file} glyph="openExternal" label="Open in default application" onClick={() => void currentFileSystemAction("open")} size="xs" variant="ghost" />
-          <OcIconButton disabled={artifactTarget ? !activeArtifactPreview : !file} glyph="folderOpen" label={window.octopusTransport?.platform === "win32" ? "Show in File Explorer" : "Reveal in Finder"} onClick={() => void currentFileSystemAction("reveal")} size="xs" variant="ghost" />
+          <OcIconButton disabled={artifactTarget ? !activeArtifactPreview : !file} glyph="openExternal" label={t("files.files.openDefaultApp")} onClick={() => void currentFileSystemAction("open")} size="xs" variant="ghost" />
+          <OcIconButton disabled={artifactTarget ? !activeArtifactPreview : !file} glyph="folderOpen" label={window.octopusTransport?.platform === "win32" ? t("common.showInFileExplorer") : t("files.files.revealInFinder")} onClick={() => void currentFileSystemAction("reveal")} size="xs" variant="ghost" />
         </div>
         <div className="os-files-header-actions">
-          {dirty ? <em className="os-files-edited">Edited</em> : null}
+          {dirty ? <em className="os-files-edited">{t("files.files.edited")}</em> : null}
           <OcButton disabled={!dirty || saving || file?.truncated} onClick={() => void saveFile()} size="xs" variant={dirty ? "primary" : "ghost"}>
-            {saving ? "Saving…" : "Save"}
+            {saving ? t("files.files.saving") : t("files.files.save")}
           </OcButton>
-          <OcIconButton disabled={artifactTarget ? artifactLoading : !file} glyph="refresh" label="Reload file" onClick={() => void refreshFile()} size="xs" variant="ghost" />
+          <OcIconButton disabled={artifactTarget ? artifactLoading : !file} glyph="refresh" label={t("files.files.reload")} onClick={() => void refreshFile()} size="xs" variant="ghost" />
           <div className="os-files-options">
             <OcIconButton
               buttonRef={optionsRef}
@@ -559,18 +561,18 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
               aria-haspopup="menu"
               disabled={!currentCopyPath && currentCopyContents === null}
               glyph="more"
-              label="File viewer options"
+              label={t("files.files.viewerOptions")}
               onClick={() => setOptionsOpen((current) => !current)}
               selected={optionsOpen}
               size="xs"
               variant="ghost"
             />
-              <OcDropdown align="end" anchorRef={optionsRef} aria-label="File viewer options" onOpenChange={setOptionsOpen} open={optionsOpen}>
-                <OcMenuItem disabled={!currentCopyPath} label="Copy path" leadingIcon="copy" onClick={() => void copyCurrentFileValue(currentCopyPath, "Copied file path")} role="menuitem" />
-                <OcMenuItem disabled={currentCopyContents === null} label="Copy file contents" leadingIcon="copy" onClick={() => void copyCurrentFileValue(currentCopyContents ?? "", "Copied file contents")} role="menuitem" />
+              <OcDropdown align="end" anchorRef={optionsRef} aria-label={t("files.files.viewerOptions")} onOpenChange={setOptionsOpen} open={optionsOpen}>
+                <OcMenuItem disabled={!currentCopyPath} label={t("files.files.copyPath")} leadingIcon="copy" onClick={() => void copyCurrentFileValue(currentCopyPath, t("files.files.copiedPath"))} role="menuitem" />
+                <OcMenuItem disabled={currentCopyContents === null} label={t("files.files.copyContents")} leadingIcon="copy" onClick={() => void copyCurrentFileValue(currentCopyContents ?? "", t("files.files.copiedContents"))} role="menuitem" />
                 {canWordWrap ? (
                   <OcMenuItem
-                    label={wordWrap ? "Disable word wrap" : "Enable word wrap"}
+                    label={wordWrap ? t("files.files.disableWordWrap") : t("files.files.enableWordWrap")}
                     leadingIcon="viewAll"
                     onClick={() => {
                       setWordWrap((current) => !current);
@@ -581,7 +583,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
                 ) : null}
               </OcDropdown>
           </div>
-          <OcIconButton glyph={treeOpen ? "sidebarClosed" : "sidebarOpen"} label="Toggle file tree" onClick={() => setTreeOpen((current) => !current)} selected={treeOpen} size="xs" variant="ghost" />
+          <OcIconButton glyph={treeOpen ? "sidebarClosed" : "sidebarOpen"} label={t("files.files.toggleTree")} onClick={() => setTreeOpen((current) => !current)} selected={treeOpen} size="xs" variant="ghost" />
         </div>
       </nav>
 
@@ -589,44 +591,44 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
         <main className="os-files-editor">
           {paneState.error ? <div className="px-4 py-2 text-sm text-token-text-danger" role="alert">{paneState.error}</div> : null}
           {artifactTarget ? artifactLoading ? (
-            <FilesUnavailable title="Opening artifact payload" detail="Resolving admitted bytes from the exact artifact movement." glyph="refresh" />
+            <FilesUnavailable title={t("files.files.openingArtifact")} detail={t("files.files.openingArtifactDetail")} glyph="refresh" />
           ) : artifactError ? (
-            <FilesUnavailable title="Artifact payload unavailable" detail={artifactError} glyph="warning" />
+            <FilesUnavailable title={t("files.files.artifactUnavailable")} detail={artifactError} glyph="warning" />
           ) : activeArtifactPreview && artifactTextState?.status === "ready" ? (
             <FilesCodeEditor
               documentId={`artifact:${artifactTargetKey}`}
               filename={activeArtifactPreview.file.filename}
               key={`artifact:${artifactTargetKey}`}
-              label={`View ${activeArtifactPreview.file.filename}`}
+              label={t("files.files.viewFile", { name: activeArtifactPreview.file.filename })}
               value={artifactTextState.text}
               wordWrap={wordWrap}
             />
           ) : activeArtifactPreview && artifactTextState?.status === "too-large" ? (
-            <FilesUnavailable title="File is too large" detail="The artifact exceeds the 2 MB Files text preview limit." glyph="warning" />
+            <FilesUnavailable title={t("files.files.fileTooLarge")} detail={t("files.files.artifactTooLargeDetail")} glyph="warning" />
           ) : activeArtifactPreview && nativeArtifactPreview(activeArtifactPreview.model.kind) ? (
             <div className="os-files-artifact-preview">
               <ArtifactPreview model={activeArtifactPreview.model} zoomPercent={100} />
             </div>
           ) : activeArtifactPreview ? (
-            <FilesUnavailable title="Preview unavailable" detail={`${activeArtifactPreview.file.mediaType || "Binary file"} · ${activeArtifactPreview.file.filename}`} />
+            <FilesUnavailable title={t("files.files.previewUnavailable")} detail={`${activeArtifactPreview.file.mediaType || t("files.files.binaryFile")} · ${activeArtifactPreview.file.filename}`} />
           ) : (
-            <FilesUnavailable title="Artifact payload unavailable" detail="No admitted payload bytes were resolved for this artifact." glyph="warning" />
+            <FilesUnavailable title={t("files.files.artifactUnavailable")} detail={t("files.files.unresolvedArtifactDetail")} glyph="warning" />
           ) : fileLoading ? (
-            <FilesUnavailable title="Opening file" detail="Reading the selected file from its admitted OS root." glyph="refresh" />
+            <FilesUnavailable title={t("files.files.openingFile")} detail={t("files.files.openingFileDetail")} glyph="refresh" />
           ) : fileError ? (
-            <FilesUnavailable title="File unavailable" detail={fileError} glyph="warning" />
+            <FilesUnavailable title={t("files.files.fileUnavailable")} detail={fileError} glyph="warning" />
           ) : !file ? (
-            <FilesUnavailable title="Open file" detail="Select a file from the workspace tree" initial />
+            <FilesUnavailable title={t("files.files.openFile")} detail={t("files.files.openFileDetail")} initial />
           ) : file.kind === "binary" ? (
-            <FilesUnavailable title="Preview unavailable" detail="This file is binary and cannot be edited as text." />
+            <FilesUnavailable title={t("files.files.previewUnavailable")} detail={t("files.files.binaryDetail")} />
           ) : file.truncated ? (
-            <FilesUnavailable title="File is too large" detail="The bounded preview is read-only because the complete file was not loaded." glyph="warning" />
+            <FilesUnavailable title={t("files.files.fileTooLarge")} detail={t("files.files.truncatedDetail")} glyph="warning" />
           ) : (
             <FilesCodeEditor
               documentId={JSON.stringify([file.rootId, file.path])}
               filename={file.name}
               key={JSON.stringify([file.rootId, file.path])}
-              label={`Edit ${file.name}`}
+              label={t("files.files.editFile", { name: file.name })}
               onChange={changeDraft}
               initialViewState={paneSnapshot.view}
               onViewStateChange={rememberView}
@@ -638,13 +640,13 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
 
         {treeMotion.mounted ? (
           <motion.aside
-            aria-label="Workspace files"
+            aria-label={t("files.files.treeAria")}
             className="os-files-tree"
             inert={!treeOpen}
             style={{ opacity: treeMotion.opacity, width: treeMotion.animatedSize }}
           >
             <PanelResizeHandle
-              ariaLabel="Resize workspace files"
+              ariaLabel={t("files.files.resizeTreeAria")}
               className="os-files-tree-resizer"
               defaultSize={FILE_TREE_DEFAULT_WIDTH}
               edge="left"
@@ -654,29 +656,29 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
               onCommit={persistFileTreeWidth}
               onOpenChange={setTreeOpen}
               onResizingChange={setTreeResizing}
-              title="Drag to resize. Double-click to reset."
+              title={t("files.files.resizeTreeTitle")}
               value={constrainedTreeWidth}
             />
             <div className="os-files-tree-content">
               {!artifactTarget && roots.length > 1 ? (
                 <div className="os-files-root-control">
-                  <button aria-label="Choose file tree root" className="os-files-root-picker" onClick={() => setRootMenuOpen((open) => !open)} ref={rootMenuRef} type="button">
+                  <button aria-label={t("files.files.chooseRoot")} className="os-files-root-picker" onClick={() => setRootMenuOpen((open) => !open)} ref={rootMenuRef} type="button">
                     <Glyph aria-hidden="true" name="folderOpen" size={16} />
                     <span>{selectedRoot?.label}</span>
                   </button>
-                  <OcDropdown anchorRef={rootMenuRef} aria-label="File tree roots" contentWidth="menuBounded" onOpenChange={setRootMenuOpen} open={rootMenuOpen}>
+                  <OcDropdown anchorRef={rootMenuRef} aria-label={t("files.files.rootsAria")} contentWidth="menuBounded" onOpenChange={setRootMenuOpen} open={rootMenuOpen}>
                     {roots.map((root) => <OcMenuItem key={root.id} label={root.label} leadingIcon="folderOpen" onClick={() => changeRoot(root.id)} role="menuitem" title={root.path} trailing={root.id === rootId ? <Glyph className="icon-xs" name="check" size={16} /> : undefined} />)}
                   </OcDropdown>
                 </div>
               ) : null}
               <div className="os-files-filter-shell">
-                <OctopusFilterField inputId="os-files-tree-search" label="Filter files" onQueryChange={setQuery} placeholder="Filter files…" searchQuery={query} />
+                <OctopusFilterField inputId="os-files-tree-search" label={t("files.files.filterLabel")} onQueryChange={setQuery} placeholder={t("files.files.filterPlaceholder")} searchQuery={query} />
               </div>
               <div className="os-files-octopus-tree">
-                {artifactTarget ? artifactLoading ? <OctopusPanelNote><OcLoadingText label="Resolving artifact payload…" /></OctopusPanelNote>
-                  : artifactError ? <p className="os-files-tree-message is-error">Payload unavailable</p>
-                    : searchActive && !treePaths.length ? <OctopusPanelNote>No matching files</OctopusPanelNote>
-                      : !treePaths.length ? <OctopusPanelNote>Payload unavailable</OctopusPanelNote>
+                {artifactTarget ? artifactLoading ? <OctopusPanelNote><OcLoadingText label={t("files.files.resolvingPayload")} /></OctopusPanelNote>
+                  : artifactError ? <p className="os-files-tree-message is-error">{t("files.files.payloadUnavailable")}</p>
+                    : searchActive && !treePaths.length ? <OctopusPanelNote>{t("files.files.noMatchingFiles")}</OctopusPanelNote>
+                      : !treePaths.length ? <OctopusPanelNote>{t("files.files.payloadUnavailable")}</OctopusPanelNote>
                         : <OctopusFileTree
                             directScrolling
                             initialSelectedPaths={treePaths}
@@ -687,7 +689,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
                             revealSelectedPath
                             selectedPath={treePaths[0]}
                           />
-                  : searchActive ? !treePaths.length ? <OctopusPanelNote>No matching files</OctopusPanelNote>
+                  : searchActive ? !treePaths.length ? <OctopusPanelNote>{t("files.files.noMatchingFiles")}</OctopusPanelNote>
                     : <OctopusFileTree
                         directScrolling
                         flattenEmptyDirectories
@@ -700,8 +702,8 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
                         selectedPath={file?.path}
                       />
                     : treeError ? <p className="os-files-tree-message is-error">{treeError}</p>
-                      : loadingPaths.has("") && !treePaths.length ? <OcLoadingRows label="Loading directory entries…" />
-                        : !treePaths.length ? <OctopusPanelNote>No files in this folder</OctopusPanelNote>
+                      : loadingPaths.has("") && !treePaths.length ? <OcLoadingRows label={t("files.files.loadingEntries")} />
+                        : !treePaths.length ? <OctopusPanelNote>{t("files.files.noFilesInFolder")}</OctopusPanelNote>
                           : <OctopusFileTree
                               directScrolling
                               initialExpandedPaths={[...expanded]}
@@ -720,7 +722,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
         ) : null}
       </div>
       <OcDialog
-        ariaLabel="Discard unsaved changes"
+        ariaLabel={t("files.files.discardAria")}
         busy={false}
         onClose={() => {
           if (externalTargetPromptRef.current) clearExternalTargetPrompt();
@@ -733,7 +735,7 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
         panelClassName="max-w-md"
       >
         <div className="px-6 pt-8 pb-6">
-          <h2 className="heading-lg text-token-foreground">Discard unsaved changes?</h2>
+          <h2 className="heading-lg text-token-foreground">{t("files.files.discardTitle")}</h2>
           <p className="mt-2 text-sm leading-5 text-token-text-secondary">{discardPrompt}</p>
         </div>
         <div className="flex min-h-[76px] items-center justify-end gap-2 border-t border-token-border/40 px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
@@ -743,13 +745,13 @@ export function FilesView({ accessProfile, active, paneKey, snapshot: initialSna
               discardContinuationRef.current = null;
               setDiscardPrompt("");
             }
-          }} variant="ghost">Keep editing</OcButton>
+          }} variant="ghost">{t("files.files.keepEditing")}</OcButton>
           <OcButton onClick={() => {
             const continuation = discardContinuationRef.current;
             discardContinuationRef.current = null;
             setDiscardPrompt("");
             continuation?.();
-          }} tone="danger" variant="secondary">Discard</OcButton>
+          }} tone="danger" variant="secondary">{t("files.files.discard")}</OcButton>
         </div>
       </OcDialog>
     </section>

@@ -4,6 +4,7 @@ import { useShouldReduceMotion } from "../../appearance";
 import { systemSettingsAction } from "../../useMediaPermission";
 import { homeSurfaceFade } from "../../client-surfaces/homeSurfaceMotion";
 import { OcButton, OcIconButton, OcSelect } from "../../design-system/components";
+import { useTranslate } from "../../i18n/I18nProvider";
 import type { VoiceSession } from "./useVoiceSession";
 import { formatCallDuration, voicePresentation } from "./voicePresentation";
 
@@ -15,6 +16,7 @@ export function HomeCallControls({ session, onStart, speakerEnabled, onSpeakerCh
   speakerEnabled: boolean;
   onSpeakerChange: (enabled: boolean) => void;
 }) {
+  const t = useTranslate();
   const [panel, setPanel] = useState<CallPanel>(null);
   const [dismissedFailure, setDismissedFailure] = useState("");
   const [nowMs, setNowMs] = useState(() => performance.now());
@@ -81,37 +83,37 @@ export function HomeCallControls({ session, onStart, speakerEnabled, onSpeakerCh
       {live && showCaptions && latestUtterance && !transcriptOpen ? (
         <div key={latestUtterance.id} aria-live="polite" aria-atomic="true" className={`home-call__caption is-${latestUtterance.role}`} title={latestUtterance.text}>
           <p className="home-call__caption-text">
-            <span className="home-call__caption-speaker">{latestUtterance.role === "user" ? "You: " : "Home: "}</span>
+            <span className="home-call__caption-speaker">{t(latestUtterance.role === "user" ? "home.call.captionYou" : "home.call.captionHome")}{" "}</span>
             {latestUtterance.text}
           </p>
         </div>
       ) : null}
       {transcriptOpen ? (
-        <section aria-label="Call transcript" className="home-call__sheet home-call__transcript" id={transcriptId} ref={transcriptPanel} tabIndex={0}>
+        <section aria-label={t("home.call.transcriptAria")} className="home-call__sheet home-call__transcript" id={transcriptId} ref={transcriptPanel} tabIndex={0}>
           {transcript.map((entry) => (
             <article className={`is-${entry.role}`} key={entry.id}>
-              <strong>{entry.role === "user" ? "You" : "Home"}</strong>
+              <strong>{t(entry.role === "user" ? "home.call.speakerYou" : "home.call.speakerHome")}</strong>
               <p>{entry.text}</p>
             </article>
           ))}
         </section>
       ) : null}
       {devicesOpen ? (
-        <div aria-label="Audio devices" className="home-call__sheet home-call__devices" id={devicesId} ref={devicesPanel} role="group" tabIndex={-1}>
+        <div aria-label={t("home.call.devicesAria")} className="home-call__sheet home-call__devices" id={devicesId} ref={devicesPanel} role="group" tabIndex={-1}>
           <div className="home-call__devices-heading">
-            <span className="home-call__devices-title">Audio</span>
-            {state.active ? <OcButton aria-pressed={!speakerEnabled} className="home-call__speaker" disabled={!state.canEnd} leadingIcon={speakerEnabled ? "volume" : "volumeOff"} onClick={() => onSpeakerChange(!speakerEnabled)} size="sm" variant="ghost">{speakerEnabled ? "Mute speaker" : "Unmute speaker"}</OcButton> : null}
+            <span className="home-call__devices-title">{t("home.call.audio")}</span>
+            {state.active ? <OcButton aria-pressed={!speakerEnabled} className="home-call__speaker" disabled={!state.canEnd} leadingIcon={speakerEnabled ? "volume" : "volumeOff"} onClick={() => onSpeakerChange(!speakerEnabled)} size="sm" variant="ghost">{speakerEnabled ? t("home.call.muteSpeaker") : t("home.call.unmuteSpeaker")}</OcButton> : null}
           </div>
-          <OcSelect aria-label="Microphone" disabled={!state.canMute && !state.canStart} label="Microphone" onChange={(id) => { void session.selectInputDevice(id); }} options={session.inputDevices.map((device) => ({ value: device.deviceId, label: device.label }))} showLabel stretch title={session.inputDevices.find((device) => device.deviceId === session.selectedInputId)?.label} value={session.selectedInputId} />
-          <OcSelect aria-label="Speaker" disabled={!state.canMute && !state.canStart} label="Speaker" onChange={(id) => { void session.selectOutputDevice(id); }} options={session.outputDevices.map((device) => ({ value: device.deviceId, label: device.label }))} showLabel stretch title={session.outputDevices.find((device) => device.deviceId === session.selectedOutputId)?.label} value={session.selectedOutputId} />
-          {session.inputDevices.length === 0 ? <p>No microphone is available. Check your device and microphone permissions.</p> : null}
+          <OcSelect aria-label={t("home.call.microphone")} disabled={!state.canMute && !state.canStart} label={t("home.call.microphone")} onChange={(id) => { void session.selectInputDevice(id); }} options={session.inputDevices.map((device) => ({ value: device.deviceId, label: device.label }))} showLabel stretch title={session.inputDevices.find((device) => device.deviceId === session.selectedInputId)?.label} value={session.selectedInputId} />
+          <OcSelect aria-label={t("home.call.speaker")} disabled={!state.canMute && !state.canStart} label={t("home.call.speaker")} onChange={(id) => { void session.selectOutputDevice(id); }} options={session.outputDevices.map((device) => ({ value: device.deviceId, label: device.label }))} showLabel stretch title={session.outputDevices.find((device) => device.deviceId === session.selectedOutputId)?.label} value={session.selectedOutputId} />
+          {session.inputDevices.length === 0 ? <p>{t("home.call.noMicrophone")}</p> : null}
         </div>
       ) : null}
       {live ? (
-        <nav aria-label="Voice controls" className="home-call__bar is-layout-ready" data-voice-forming={present || undefined} data-voice-leaving={!present || undefined}>
+        <nav aria-label={t("home.call.controlsAria")} className="home-call__bar is-layout-ready" data-voice-forming={present || undefined} data-voice-leaving={!present || undefined}>
           <div className="home-call__clock" title={state.detail}>
             <span aria-hidden="true" className="home-call__dot" />
-            <span aria-label="Call duration" className="home-call__duration">{ticking ? formatCallDuration(nowMs - session.startedAtMs) : "–:––"}</span>
+            <span aria-label={t("home.call.durationAria")} className="home-call__duration">{ticking ? formatCallDuration(nowMs - session.startedAtMs) : "–:––"}</span>
             <span className="home-call__status" role="status">{state.title}</span>
           </div>
           <span aria-hidden="true" className="home-call__divider" />
@@ -121,7 +123,7 @@ export function HomeCallControls({ session, onStart, speakerEnabled, onSpeakerCh
               className="home-call__control"
               disabled={!state.canMute}
               glyph={muted ? "microphoneOff" : "microphone"}
-              label={muted ? "Unmute microphone" : "Mute microphone"}
+              label={muted ? t("home.call.unmuteMicrophone") : t("home.call.muteMicrophone")}
               onClick={session.toggleMute}
               selected={muted}
               size="md"
@@ -135,7 +137,7 @@ export function HomeCallControls({ session, onStart, speakerEnabled, onSpeakerCh
               buttonRef={transcriptButton}
               className="home-call__control"
               glyph="transcript"
-              label={transcriptOpen ? "Hide call transcript" : "Show call transcript"}
+              label={transcriptOpen ? t("home.call.hideTranscript") : t("home.call.showTranscript")}
               onClick={() => setPanel(transcriptOpen ? null : "transcript")}
               selected={transcriptOpen}
               size="md"
@@ -143,8 +145,8 @@ export function HomeCallControls({ session, onStart, speakerEnabled, onSpeakerCh
             />
           ) : null}
           {session.phase === "closure_unconfirmed"
-            ? <OcButton className="home-call__end" leadingIcon="phoneEnd" onClick={() => { void session.end(); }} size="sm" title={state.detail} variant="ghost">Retry closure</OcButton>
-            : <OcButton aria-label="End call" className="home-call__end" disabled={!state.canEnd} leadingIcon="phoneEnd" onClick={() => { void session.end(); }} size="sm" variant="ghost">End</OcButton>}
+            ? <OcButton className="home-call__end" leadingIcon="phoneEnd" onClick={() => { void session.end(); }} size="sm" title={state.detail} variant="ghost">{t("home.call.retryClosure")}</OcButton>
+            : <OcButton aria-label={t("home.call.endCallAria")} className="home-call__end" disabled={!state.canEnd} leadingIcon="phoneEnd" onClick={() => { void session.end(); }} size="sm" variant="ghost">{t("home.call.end")}</OcButton>}
           <span aria-hidden="true" className="home-call__divider" />
           <OcIconButton
             aria-controls={devicesOpen ? devicesId : undefined}
@@ -152,7 +154,7 @@ export function HomeCallControls({ session, onStart, speakerEnabled, onSpeakerCh
             buttonRef={devicesButton}
             className="home-call__control"
             glyph="sliders"
-            label={devicesOpen ? "Collapse audio controls" : "More audio controls"}
+            label={devicesOpen ? t("home.call.collapseDevices") : t("home.call.moreDevices")}
             onClick={() => { setPanel(devicesOpen ? null : "devices"); if (!devicesOpen) void session.refreshDevices(); }}
             selected={devicesOpen}
             size="md"
@@ -164,17 +166,17 @@ export function HomeCallControls({ session, onStart, speakerEnabled, onSpeakerCh
         <div className="home-call__failure">
           <div className="home-call__failure-row">
             <p className="home-call__error" role="alert">{issue ? issue.title
-              : !session.error ? "Check your audio devices."
-              : session.providerFailure?.kind === "limit" ? "Voice usage limit reached."
-              : session.phase === "closure_unconfirmed" ? "Call closure is unconfirmed." : "Voice call failed."}</p>
-            {session.phase === "error" ? <OcButton className="home-call__retry" leadingIcon="retry" onClick={() => { setPanel(null); onStart(); }} size="sm" variant="ghost">Retry call</OcButton> : null}
-            {live ? null : <OcIconButton className="home-call__dismiss" glyph="close" label="Dismiss" onClick={() => { setDismissedFailure(failure); session.dismissError(); }} size="xs" variant="ghost" />}
+              : !session.error ? t("home.call.failureDevices")
+              : session.providerFailure?.kind === "limit" ? t("home.call.failureLimit")
+              : session.phase === "closure_unconfirmed" ? t("home.call.failureClosure") : t("home.call.failureGeneric")}</p>
+            {session.phase === "error" ? <OcButton className="home-call__retry" leadingIcon="retry" onClick={() => { setPanel(null); onStart(); }} size="sm" variant="ghost">{t("home.call.retryCall")}</OcButton> : null}
+            {live ? null : <OcIconButton className="home-call__dismiss" glyph="close" label={t("home.call.dismiss")} onClick={() => { setDismissedFailure(failure); session.dismissError(); }} size="xs" variant="ghost" />}
           </div>
           {issue ? <p className="home-call__reason">{issue.guidance}</p> : null}
           {settings ? <div><OcButton className="home-call__retry" onClick={settings.onSelect} size="sm" variant="ghost">{settings.label}</OcButton></div> : null}
           {session.error && session.providerFailure ? <p className="home-call__reason">{session.providerFailure.message}</p> : null}
           {failure === issue?.message || failure === session.providerFailure?.message ? null : <details className="home-call__diagnostics">
-            <summary>Error details</summary>
+            <summary>{t("home.call.errorDetails")}</summary>
             <pre>{failure}</pre>
           </details>}
         </div>
@@ -188,9 +190,10 @@ function HomeCallTransition({ children, className, onKeyDown }: {
   className: string;
   onKeyDown: KeyboardEventHandler<HTMLElement>;
 }) {
+  const t = useTranslate();
   const present = useIsPresent();
   const reducedMotion = useShouldReduceMotion();
-  return <motion.section {...homeSurfaceFade(reducedMotion)} aria-label="Home call" className={className}
+  return <motion.section {...homeSurfaceFade(reducedMotion)} aria-label={t("home.call.surfaceAria")} className={className}
     data-leaving={!present || undefined} inert={!present || undefined} onKeyDown={onKeyDown}>
     {children(present)}
   </motion.section>;

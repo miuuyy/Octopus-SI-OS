@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Glyph } from "./components/IconGlyphs";
+import { errorText } from "./errorText";
+import { useTranslate } from "./i18n/I18nProvider";
 
 export type AppToastLevel = "info" | "success" | "warning" | "danger";
 
@@ -165,9 +167,12 @@ export function AppToastViewport({ anchorToWorkspace = false }: { anchorToWorksp
 }
 
 function AppToastItem({ toast }: { toast: AppToast }) {
+  const t = useTranslate();
   const [paused, setPaused] = useState(false);
   const remainingMs = useRef(toast.duration * 1_000);
   const timerStartedAt = useRef(0);
+  const displayTitle = errorText(toast.title, t);
+  const rawTitle = displayTitle === toast.title ? undefined : toast.title;
 
   useEffect(() => {
     remainingMs.current = toast.duration * 1_000;
@@ -207,7 +212,7 @@ function AppToastItem({ toast }: { toast: AppToast }) {
           </div>
         )}
         <div className="app-toast-content">
-          <span>{toast.title}</span>
+          <span title={rawTitle}>{displayTitle}</span>
           {toast.count > 1 ? <span aria-label={`Repeated ${toast.count} times`} className="app-toast-count">{toast.count}</span> : null}
         </div>
         {toast.action ? (

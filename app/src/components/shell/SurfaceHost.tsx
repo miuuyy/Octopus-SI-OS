@@ -11,6 +11,7 @@ import type { ChatWorkspace } from "../chat";
 import type { OctopusClientAccessProfile } from "../../electron";
 import type { FilesOpenTarget } from "../files/types";
 import { OctopusLoadingState } from "../OctopusLoadingLogo";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import { SurfaceLoadingState, SurfaceRenderBoundary } from "./SurfaceBoundary";
 import type { InboxSurfaceState } from "../activity/InboxSurface";
 import type { ApplicationTaskTargets } from "../applications/applicationModel";
@@ -117,22 +118,23 @@ function SurfaceContent({
   workerEnvironmentSurfaces,
   onOpenRun,
 }: SurfaceHostProps) {
+  const t = useTranslate();
   if (surface.rendererKind === "builtin.inbox") {
-    return inbox ? <Suspense fallback={<SurfaceLoadingState label="Loading Inbox…" />}><InboxSurface {...inbox} /></Suspense>
-      : <div className="inbox-summary" role="alert">Inbox activity is unavailable.</div>;
+    return inbox ? <Suspense fallback={<SurfaceLoadingState label={t("shell.surfaceHost.loadingInbox")} />}><InboxSurface {...inbox} /></Suspense>
+      : <div className="inbox-summary" role="alert">{t("shell.surfaceHost.inboxUnavailable")}</div>;
   }
   const surfaceFallback = surface.rendererKind === "builtin.chat" || surface.rendererKind === "builtin.voice"
     ? <OctopusLoadingState className="surface-content-loading-state" label={surface.rendererKind === "builtin.chat" ? "Loading task" : "Opening Home"} />
-    : <SurfaceLoadingState label={surfaceLoadingLabel(surface)} />;
+    : <SurfaceLoadingState label={surfaceLoadingLabel(surface, t)} />;
   if (surface.rendererKind === "builtin.dashboard") {
     return (
       <OcPaneGroup
         className={`workspace-grid${inspectorOpen ? "" : " is-inspector-collapsed"}`}
         asideOpen={inspectorOpen}
-        mainLabel="Topology"
-        asideLabel="Inspector"
+        mainLabel={surface.label}
+        asideLabel={t("dashboard.topology.inspector")}
         main={(
-          <Suspense fallback={<SurfaceLoadingState label="Loading topology…" />}>
+          <Suspense fallback={<SurfaceLoadingState label={t("dashboard.topology.loadingStage")} />}>
             <TopologyStage
               snapshot={topology}
               query={query}
@@ -144,13 +146,13 @@ function SurfaceContent({
             />
           </Suspense>
         )}
-        aside={<Suspense fallback={<SurfaceLoadingState label="Loading inspector…" />}><Inspector snapshot={topology} selection={selected} onSelect={onSelect} onClose={onCloseInspector} surfaces={workerEnvironmentSurfaces} /></Suspense>}
+        aside={<Suspense fallback={<SurfaceLoadingState label={t("dashboard.topology.loadingInspector")} />}><Inspector snapshot={topology} selection={selected} onSelect={onSelect} onClose={onCloseInspector} surfaces={workerEnvironmentSurfaces} /></Suspense>}
       />
     );
   }
   if (surface.rendererKind === "builtin.event_log") {
     return (
-      <Suspense fallback={<SurfaceLoadingState label="Loading movements…" />}>
+      <Suspense fallback={<SurfaceLoadingState label={t("dashboard.movements.loadingStage")} />}>
         <EventLogView
           accessProfile={accessProfile}
           focusedMovement={focusedMovement}
@@ -245,6 +247,6 @@ function safeClass(value: string): string {
   return value.replace(/[^a-z0-9_-]/g, "-");
 }
 
-function surfaceLoadingLabel(surface: ClientSurfaceDescriptor): string {
-  return `Loading ${surface.label}…`;
+function surfaceLoadingLabel(surface: ClientSurfaceDescriptor, t: Translate): string {
+  return t("dashboard.shell.loadingNamed", { name: surface.label });
 }

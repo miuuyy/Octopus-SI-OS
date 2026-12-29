@@ -4,11 +4,13 @@ import { recordClientExperimentSignal, useClientExperiment } from "../../clientE
 import type { OctopusClientAccessProfile } from "../../electron";
 import { subscribeAirHandGestures, useGestureShortcutPreferences } from "../../gestureShortcuts";
 import { gestureCommandActivity } from "./GestureLivePreview";
+import { useTranslate } from "../../i18n/I18nProvider";
 import "./gesturePreview.css";
 
 const HUD_MS = 1_600;
 
 export function GestureCommandHud({ accessProfile }: { accessProfile: OctopusClientAccessProfile }) {
+  const t = useTranslate();
   const preferences = useGestureShortcutPreferences(accessProfile);
   const enabled = useClientExperiment(accessProfile, "gesture_feedback") && preferences.enabled;
   const [shown, setShown] = useState<{ label: string; at: number } | null>(null);
@@ -16,7 +18,7 @@ export function GestureCommandHud({ accessProfile }: { accessProfile: OctopusCli
     if (!enabled) return;
     return subscribeAirHandGestures((gesture, source) => {
       if (source !== "camera") return;
-      setShown({ label: gestureCommandActivity(gesture, preferences.mappings[gesture]), at: Date.now() });
+      setShown({ label: gestureCommandActivity(gesture, preferences.mappings[gesture], t), at: Date.now() });
       recordClientExperimentSignal(accessProfile, "gesture_feedback");
     });
   }, [accessProfile, enabled, preferences.mappings]);

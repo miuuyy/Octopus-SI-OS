@@ -15,6 +15,7 @@ import {
 } from "./incidents";
 import { runClientExtensionAction } from "./transport";
 import type { ClientExtensionActionRegistration } from "./types";
+import { useTranslate } from "../i18n/I18nProvider";
 
 const PROVIDER_CREDENTIAL_REPAIR_ACTION = "provider.credentials.refresh";
 const OCTOPUS_DIALOG_OUTLINE_ACTION = "!border-token-border !bg-token-bg-fog !text-token-button-tertiary-foreground enabled:hover:!bg-token-list-hover-background";
@@ -59,6 +60,7 @@ function ProviderCredentialRepairDialog({
   action: ClientExtensionActionRegistration;
   incident: ClientExtensionIncidentRecord;
 }) {
+  const t = useTranslate();
   const actionPendingRef = useRef(false);
   const operation = incident.operation;
   const running = operation.status === "running";
@@ -91,19 +93,19 @@ function ProviderCredentialRepairDialog({
   }
 
   const title = succeeded
-    ? "Codex sign-in is ready"
+    ? t("actions.repair.titleReady")
     : failed
-      ? "Codex sign-in isn't ready"
+      ? t("actions.repair.titleNotReady")
       : running
-        ? "Checking Codex sign-in"
-        : "Check Codex sign-in?";
+        ? t("actions.repair.titleChecking")
+        : t("actions.repair.titlePrompt");
   const description = succeeded
-    ? "Octopus now uses the current Codex sign-in on this device. You can send the draft again or resume the stopped task."
+    ? t("actions.repair.descriptionReady")
     : failed
       ? operation.message
       : running
-        ? "Checking the machine-wide Codex sign-in. Your draft and the running Octopus runtime stay unchanged."
-        : "Octopus uses the same Codex sign-in as the Codex app and CLI on this device. Sign in there first, then check it here. Your draft stays unchanged.";
+        ? t("actions.repair.descriptionRunning")
+        : t("actions.repair.descriptionPrompt");
 
   return (
     <OcDialog
@@ -118,7 +120,7 @@ function ProviderCredentialRepairDialog({
         className="absolute top-4 right-4"
         disabled={running}
         glyph="close"
-        label="Close repair dialog"
+        label={t("actions.repair.closeDialog")}
         onClick={close}
         size="xs"
         variant="ghost"
@@ -140,7 +142,7 @@ function ProviderCredentialRepairDialog({
         </div>
         <div className="flex w-full items-center justify-end gap-3 pt-3">
           {succeeded ? (
-            <OcButton className="w-full justify-center" onClick={close} variant="primary">Done</OcButton>
+            <OcButton className="w-full justify-center" onClick={close} variant="primary">{t("common.done")}</OcButton>
           ) : failed ? (
             <>
               <OcButton
@@ -148,15 +150,15 @@ function ProviderCredentialRepairDialog({
                 onClick={close}
                 variant="secondary"
               >
-                Close
+                {t("actions.repair.close")}
               </OcButton>
-              {operation.retryable ? <OcButton onClick={repair} variant="primary">Try again</OcButton> : null}
+              {operation.retryable ? <OcButton onClick={repair} variant="primary">{t("actions.repair.tryAgain")}</OcButton> : null}
             </>
           ) : (
             <>
-              <OcButton className={OCTOPUS_DIALOG_OUTLINE_ACTION} disabled={running} onClick={close} variant="secondary">Cancel</OcButton>
+              <OcButton className={OCTOPUS_DIALOG_OUTLINE_ACTION} disabled={running} onClick={close} variant="secondary">{t("common.cancel")}</OcButton>
               <OcButton disabled={running} onClick={repair} variant="primary">
-                {running ? "Checking…" : "Check sign-in"}
+                {running ? t("actions.repair.checking") : t("actions.repair.checkSignIn")}
               </OcButton>
             </>
           )}

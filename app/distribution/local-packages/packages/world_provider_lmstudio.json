@@ -11,7 +11,13 @@
     "description": "A model served by LM Studio on this machine.",
     "developer": "LM Studio",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "LM Studio",
+        "description": "由本机上的 LM Studio 提供服务的模型。"
+      }
+    }
   },
   "members": [
     {

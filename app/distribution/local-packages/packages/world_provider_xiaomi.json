@@ -11,7 +11,13 @@
     "description": "MiMo models through a Xiaomi MiMo API key.",
     "developer": "Xiaomi",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Xiaomi MiMo",
+        "description": "通过 Xiaomi MiMo API Key 使用 MiMo 模型。"
+      }
+    }
   },
   "members": [
     {

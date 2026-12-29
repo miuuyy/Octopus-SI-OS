@@ -4,6 +4,7 @@ import type { OctopusOsFileEntry, OctopusOsFileRoot } from "../../electron";
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { OctopusFileTree } from "../OctopusSurface";
 import { Glyph } from "../IconGlyphs";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function FilesBreadcrumb({ root, path, label, onSelectFile }: {
   root: OctopusOsFileRoot | null;
@@ -84,6 +85,7 @@ function BreadcrumbDirectory({ activePath, directoryPath, expandActivePath, onSe
   onSelectFile: (path: string) => void;
   rootId: string;
 }) {
+  const t = useTranslate();
   const prefix = directoryPath ? `${directoryPath}/` : "";
   const selectedPath = activePath?.slice(prefix.length);
   const [expanded, setExpanded] = useState<string[]>(() => expandActivePath && selectedPath ? [selectedPath] : []);
@@ -124,9 +126,9 @@ function BreadcrumbDirectory({ activePath, directoryPath, expandActivePath, onSe
     }
     return [...result];
   }, [directories, directoryPath, expanded, prefix]);
-  if (error) return <div className="os-files-breadcrumb-message is-error" role="alert" title={error}>Couldn't load folder contents</div>;
-  if (!directories[directoryPath]) return <OcLoadingRows className="os-files-breadcrumb-message" label="Loading folder contents…" />;
-  if (!paths.length) return <div className="os-files-breadcrumb-message">This folder is empty</div>;
+  if (error) return <div className="os-files-breadcrumb-message is-error" role="alert" title={error}>{t("files.breadcrumb.loadFailed")}</div>;
+  if (!directories[directoryPath]) return <OcLoadingRows className="os-files-breadcrumb-message" label={t("files.breadcrumb.loading")} />;
+  if (!paths.length) return <div className="os-files-breadcrumb-message">{t("files.breadcrumb.empty")}</div>;
   return <OctopusFileTree
     initialExpandedPaths={expanded}
     onExpandedPathsChange={(paths) => setExpanded((current) => current.length === paths.length && current.every((path, index) => path === paths[index]) ? current : paths)}

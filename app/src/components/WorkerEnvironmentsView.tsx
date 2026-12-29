@@ -9,6 +9,9 @@ import { OcButton, OcEmptyState, OcIconButton, OcSearchField, OcSelect, OcStatus
 import { useProjectionStructureGeneration } from "../projectionLive";
 import { formatProjectionError, readProjection } from "../projectionClient";
 import { shortId } from "../runtimeFormat";
+import type { MessageKey } from "../i18n/catalog";
+import { useTranslate, type Translate } from "../i18n/I18nProvider";
+import { statusText } from "../statusText";
 import { Glyph, type GlyphName } from "./IconGlyphs";
 import { baseDynamicToolId } from "./chat/toolPresentation";
 import { formatEvidenceTime, relativeEvidenceTime } from "./scheduled/scheduleModel";
@@ -65,23 +68,24 @@ type ProjectPresentationProjection = {
   status: "loading" | "ready" | "degraded";
 };
 
-const ROOM_TABS: Array<{ value: RoomTab; label: string; note: string }> = [
-  { value: "all", label: "All", note: "" },
-  { value: "tasks", label: "Tasks", note: "Rooms your tasks opened to do their work." },
-  { value: "home", label: "Home", note: "Rooms opened for Home." },
-  { value: "system", label: "System", note: "Rooms Octopus opens for its own upkeep rather than for a task. They come and go on their own and need nothing from you." },
+const ROOM_TABS: Array<{ value: RoomTab; labelKey: MessageKey; noteKey?: MessageKey }> = [
+  { value: "all", labelKey: "workerEnv.view.tabAll" },
+  { value: "tasks", labelKey: "workerEnv.view.tabTasks", noteKey: "workerEnv.view.tabTasksNote" },
+  { value: "home", labelKey: "workerEnv.view.tabHome", noteKey: "workerEnv.view.tabHomeNote" },
+  { value: "system", labelKey: "workerEnv.view.tabSystem", noteKey: "workerEnv.view.tabSystemNote" },
 ];
 
-const ROOM_STATE_OPTIONS = [
-  { label: "Any state", value: "all" as const },
-  { label: "Open", value: "open" as const },
-  { label: "Needs attention", value: "attention" as const },
-  { label: "Closed", value: "closed" as const },
+const ROOM_STATE_OPTIONS: Array<{ labelKey: MessageKey; value: RoomStateFilter }> = [
+  { labelKey: "workerEnv.view.anyState", value: "all" },
+  { labelKey: "workerEnv.view.stateOpen", value: "open" },
+  { labelKey: "workerEnv.view.stateAttention", value: "attention" },
+  { labelKey: "workerEnv.view.stateClosed", value: "closed" },
 ];
 
 const ROOM_ROW_HEIGHT = 60;
 
 export function WorkerEnvironmentsView({ accessProfile, chatRuns, snapshot, searchFocusTick, onOpenRun, onSelect, surfaces }: Props) {
+  const t = useTranslate();
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<RoomTab>("all");
@@ -134,8 +138,8 @@ export function WorkerEnvironmentsView({ accessProfile, chatRuns, snapshot, sear
   }, [accessProfile, projectionGeneration, projectProjectionRetry]);
 
   const rows = useMemo(
-    () => projectRooms(snapshot, projectProjection.names, chatRuns, surfaces, projectionLive, fixture),
-    [chatRuns, fixture, projectProjection.names, projectionLive, snapshot, surfaces],
+    () => projectRooms(snapshot, projectProjection.names, chatRuns, surfaces, projectionLive, fixture, t),
+    [chatRuns, fixture, projectProjection.names, projectionLive, snapshot, surfaces, t],
   );
   const tabCounts = useMemo(() => {
     const counts: Record<RoomTab, number> = { all: rows.length, tasks: 0, home: 0, system: 0 };
@@ -143,17 +147,17 @@ export function WorkerEnvironmentsView({ accessProfile, chatRuns, snapshot, sear
     return counts;
   }, [rows]);
   const kindOptions = useMemo(() => [
-    { label: "Any kind", value: "all" },
+    { label: t("workerEnv.view.anyKind"), value: "all" },
     ...Array.from(new Set(rows.map((row) => row.room.kind).filter(Boolean)))
       .sort((left, right) => left.localeCompare(right))
       .map((kind) => ({ label: sentenceCase(kind), value: kind })),
-  ], [rows]);
+  ], [rows, t]);
   const projectOptions = useMemo(() => [
-    { label: "Any project", value: "all" },
+    { label: t("workerEnv.view.anyProject"), value: "all" },
     ...Array.from(new Map(rows.map((row) => [row.projectId, row.projectName])).entries())
       .sort((left, right) => left[1].localeCompare(right[1]))
       .map(([value, label]) => ({ label, value })),
-  ], [rows]);
+  ], [rows, t]);
   const visibleRows = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return rows.filter((row) => (
@@ -165,7 +169,7 @@ export function WorkerEnvironmentsView({ accessProfile, chatRuns, snapshot, sear
     ));
   }, [kindFilter, projectFilter, query, rows, stateFilter, tab]);
   const filtered = Boolean(query.trim()) || stateFilter !== "all" || kindFilter !== "all" || projectFilter !== "all";
-  const tabNote = ROOM_TABS.find((candidate) => candidate.value === tab)?.note ?? "";
+  const tabNoteKey = ROOM_TABS.find((candidate) => candidate.value === tab)?.noteKey;
 
   useEffect(() => {
     if (searchFocusTick <= 0) return;
@@ -178,25 +182,24 @@ export function WorkerEnvironmentsView({ accessProfile, chatRuns, snapshot, sear
         <motion.div animate={{ opacity: 1, transform: "translateY(0)" }} initial={{ opacity: 0, transform: "translateY(-4px)" }} transition={{ duration: 0.2 }}>
           <div className="mx-auto w-full max-w-6xl px-panel pt-panel">
             <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-2">
-              <h1 className="heading-xl m-0 font-normal text-token-foreground">Worker environments</h1>
+              <h1 className="heading-xl m-0 font-normal text-token-foreground">{t("workerEnv.view.title")}</h1>
               <OcSearchField
                 className="w-full min-w-0 sm:w-72"
                 id="worker-environment-search"
                 inputRef={searchRef}
-                label="Search rooms"
+                label={t("workerEnv.view.searchRooms")}
                 onChange={setQuery}
-                placeholder="Search rooms"
+                placeholder={t("workerEnv.view.searchRooms")}
                 value={query}
               />
             </div>
             <p className="m-0 mt-2 max-w-3xl px-2 text-base leading-6 text-token-text-secondary">
-              Rooms where work touches the world: a browser, a code checkout, a terminal, a desktop. Octopus opens one when a task's tools need it.
-              Open a room to watch it live, review its changes, or browse its files.
+              {t("workerEnv.view.description")}
             </p>
           </div>
         </motion.div>
         <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-panel pt-5 pb-3">
-          <div aria-label="Rooms by owner" className="hide-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto px-1" role="tablist">
+          <div aria-label={t("workerEnv.view.tabsAria")} className="hide-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto px-1" role="tablist">
             {ROOM_TABS.map((candidate) => {
               const selected = candidate.value === tab;
               return (
@@ -211,48 +214,58 @@ export function WorkerEnvironmentsView({ accessProfile, chatRuns, snapshot, sear
                   role="tab"
                   type="button"
                 >
-                  {candidate.label}
+                  {t(candidate.labelKey)}
                   <span className="text-sm tabular-nums text-token-description-foreground">{tabCounts[candidate.value]}</span>
                 </button>
               );
             })}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <OcSelect className="min-w-32" label="Room state" onChange={setStateFilter} options={ROOM_STATE_OPTIONS} value={stateFilter} />
-            {kindOptions.length > 2 ? <OcSelect className="min-w-32" label="Room kind" onChange={setKindFilter} options={kindOptions} value={kindFilter} /> : null}
-            {projectOptions.length > 2 ? <OcSelect className="min-w-32" label="Project" onChange={setProjectFilter} options={projectOptions} value={projectFilter} /> : null}
+            <OcSelect
+              className="min-w-32"
+              label={t("workerEnv.view.roomState")}
+              onChange={setStateFilter}
+              options={ROOM_STATE_OPTIONS.map((option) => ({ label: t(option.labelKey), value: option.value }))}
+              value={stateFilter}
+            />
+            {kindOptions.length > 2 ? <OcSelect className="min-w-32" label={t("workerEnv.view.roomKind")} onChange={setKindFilter} options={kindOptions} value={kindFilter} /> : null}
+            {projectOptions.length > 2 ? <OcSelect className="min-w-32" label={t("workerEnv.view.project")} onChange={setProjectFilter} options={projectOptions} value={projectFilter} /> : null}
           </div>
         </div>
-        {tabNote ? (
+        {tabNoteKey ? (
           <div className="mx-auto w-full max-w-6xl px-panel pb-2">
-            <p className="m-0 px-2 text-sm leading-5 text-token-text-secondary">{tabNote}</p>
+            <p className="m-0 px-2 text-sm leading-5 text-token-text-secondary">{t(tabNoteKey)}</p>
           </div>
         ) : null}
         {projectProjection.status === "degraded" ? (
           <RoomNotice
-            action={<OcButton leadingIcon="retry" onClick={() => setProjectProjectionRetry((value) => value + 1)} size="sm" variant="secondary">Retry</OcButton>}
-            detail={`Rooms are still listed. Project names use the last successful read until this one succeeds. ${projectProjection.error}`}
-            title="Project names could not be refreshed"
+            action={<OcButton leadingIcon="retry" onClick={() => setProjectProjectionRetry((value) => value + 1)} size="sm" variant="secondary">{t("workerEnv.view.retry")}</OcButton>}
+            detail={t("workerEnv.view.projectNamesStaleDetail", { error: projectProjection.error })}
+            title={t("workerEnv.view.projectNamesStaleTitle")}
           />
         ) : null}
         {rows.length > 0 && !projectionLive ? (
           <RoomNotice
-            detail={`${fixture ? "Client Lab rooms are samples and are never shown as open." : "These rooms are from the last successful read and are not shown as open."} ${snapshot.projection.detail}`}
+            detail={<>{t(fixture ? "workerEnv.view.notLiveSamples" : "workerEnv.view.notLiveStale")} {snapshot.projection.detail}</>}
             title={snapshot.projection.label}
           />
         ) : null}
         <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col px-panel pt-1 pb-panel electron:min-w-[calc(320px*var(--octopus-window-zoom))]">
           {rows.length === 0 ? (
             <RoomEmptyState
-              detail={projectionLive
-                ? "When a task needs a browser, a code checkout, a terminal or a desktop, Octopus opens a room for it and it appears here."
-                : snapshot.projection.detail}
-              title={projectionLive ? "No rooms yet" : snapshot.projection.label}
+              detail={projectionLive ? t("workerEnv.view.emptyLiveDetail") : snapshot.projection.detail}
+              title={projectionLive ? t("workerEnv.view.emptyTitle") : snapshot.projection.label}
             />
           ) : visibleRows.length === 0 ? (
             <RoomEmptyState
-              detail={filtered ? "Try another search, state, kind or project." : tab === "tasks" ? "None of your tasks has opened a room." : tab === "home" ? "Home has no rooms." : "Octopus has no upkeep rooms."}
-              title={filtered ? "No matching rooms" : "Nothing here"}
+              detail={filtered
+                ? t("workerEnv.view.emptyFilteredDetail")
+                : tab === "tasks"
+                  ? t("workerEnv.view.emptyTasksDetail")
+                  : tab === "home"
+                    ? t("workerEnv.view.emptyHomeDetail")
+                    : t("workerEnv.view.emptySystemDetail")}
+              title={filtered ? t("workerEnv.view.noMatchesTitle") : t("workerEnv.view.nothingHereTitle")}
             />
           ) : (
             <RoomTable onOpenRun={onOpenRun} onSelect={onSelect} rows={visibleRows} surfaces={surfaces} />
@@ -269,6 +282,7 @@ function RoomTable({ onOpenRun, onSelect, rows, surfaces }: {
   rows: RoomRow[];
   surfaces: AdmittedClientSurfaceDocument[];
 }) {
+  const t = useTranslate();
   const virtualRows = useFixedVirtualRange({ count: rows.length, itemSize: ROOM_ROW_HEIGHT });
   const rowSignature = rows.map((row) => row.key).join(":");
   const [focusedIndex, setFocusedIndex] = useState(0);
@@ -306,12 +320,12 @@ function RoomTable({ onOpenRun, onSelect, rows, surfaces }: {
   };
 
   return (
-    <div aria-label="Worker environments" aria-rowcount={rows.length} className="@container/rooms flex min-h-0 flex-1 flex-col" role="grid">
+    <div aria-label={t("workerEnv.view.title")} aria-rowcount={rows.length} className="@container/rooms flex min-h-0 flex-1 flex-col" role="grid">
       <div className="flex h-11 shrink-0 items-center gap-4 border-b border-token-border px-3 text-sm leading-5 text-token-text-secondary" role="row">
-        <span className="min-w-0 flex-1 ps-11" role="columnheader">Room</span>
-        <span className="hidden w-56 shrink-0 @2xl/rooms:block" role="columnheader">Used by</span>
-        <span className="hidden w-36 shrink-0 @lg/rooms:block" role="columnheader">State</span>
-        <span className="hidden w-32 shrink-0 @xl/rooms:block" role="columnheader">Last activity</span>
+        <span className="min-w-[9rem] flex-1 ps-11" role="columnheader">{t("workerEnv.view.columnRoom")}</span>
+        <span className="hidden w-48 shrink-0 @2xl/rooms:block" role="columnheader">{t("workerEnv.view.columnUsedBy")}</span>
+        <span className="hidden w-24 shrink-0 @lg/rooms:block" role="columnheader">{t("workerEnv.view.columnState")}</span>
+        <span className="hidden w-24 shrink-0 @xl/rooms:block" role="columnheader">{t("workerEnv.view.columnLastActivity")}</span>
         <span aria-hidden="true" className="w-16 shrink-0" />
       </div>
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]" onScroll={virtualRows.onScroll} ref={virtualRows.setScrollRef}>
@@ -350,6 +364,7 @@ function RoomTableRow({ index, onFocus, onKeyDown, onOpenRun, onSelect, row, sur
   surfaces: AdmittedClientSurfaceDocument[];
   tabIndex: number;
 }) {
+  const t = useTranslate();
   const openRun = row.openRole && onOpenRun ? () => onOpenRun(row.runId, row.openRole!) : null;
   const lastActivity = relativeEvidenceTime(row.room.lastActivityAtMs);
   return (
@@ -373,7 +388,9 @@ function RoomTableRow({ index, onFocus, onKeyDown, onOpenRun, onSelect, row, sur
           />
         </span>
         <button
-          aria-label={`Open ${row.title} room${row.openRole ? ` used by ${row.usedBy}` : ""}`}
+          aria-label={row.openRole
+            ? t("workerEnv.view.openRoomUsedByAria", { name: row.title, usedBy: row.usedBy })
+            : t("workerEnv.view.openRoomAria", { name: row.title })}
           className="flex min-w-0 flex-1 cursor-interaction flex-col text-left after:absolute after:inset-0 after:z-0 focus-visible:outline-none"
           data-worker-environment-index={index}
           onClick={() => dispatchOpenWorkerEnvironmentPane(defaultWorkerEnvironmentPaneTarget(row.room, surfaces))}
@@ -382,11 +399,11 @@ function RoomTableRow({ index, onFocus, onKeyDown, onOpenRun, onSelect, row, sur
           tabIndex={tabIndex}
           type="button"
         >
-          <span className="min-w-0 truncate text-base text-token-foreground">{row.title}</span>
+          <span className="min-w-[9rem] max-w-full truncate text-base text-token-foreground">{row.title}</span>
           {row.detail ? <span className="min-w-0 truncate text-sm leading-5 text-token-text-secondary">{row.detail}</span> : null}
         </button>
       </span>
-      <span className="hidden w-56 shrink-0 items-center text-sm leading-5 text-token-text-secondary @2xl/rooms:flex" role="gridcell">
+      <span className="hidden w-48 shrink-0 items-center text-sm leading-5 text-token-text-secondary @2xl/rooms:flex" role="gridcell">
         {openRun ? (
           <button
             className="relative z-10 min-w-0 cursor-interaction truncate text-left hover:text-token-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -399,21 +416,21 @@ function RoomTableRow({ index, onFocus, onKeyDown, onOpenRun, onSelect, row, sur
           <span className="min-w-0 truncate" title={row.usedBy}>{row.usedBy}</span>
         )}
       </span>
-      <span className="hidden w-36 shrink-0 items-center @lg/rooms:flex" role="gridcell">
+      <span className="hidden w-24 shrink-0 items-center @lg/rooms:flex" role="gridcell">
         <OcStatus className="relative z-10" detail={row.state.detail} label={row.state.label} tone={row.state.tone} />
       </span>
-      <span className="hidden w-32 shrink-0 truncate text-sm leading-5 text-token-text-secondary @xl/rooms:block" role="gridcell" title={row.room.lastActivityAtMs ? formatEvidenceTime(row.room.lastActivityAtMs) : undefined}>
+      <span className="hidden w-24 shrink-0 truncate text-sm leading-5 text-token-text-secondary @xl/rooms:block" role="gridcell" title={row.room.lastActivityAtMs ? formatEvidenceTime(row.room.lastActivityAtMs) : undefined}>
         {lastActivity || "—"}
       </span>
       <span className="relative z-10 flex w-16 shrink-0 items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100" role="gridcell">
         {openRun ? (
-          <OcIconButton glyph={row.openRole === "home" ? "home" : "chat"} label={row.openRole === "home" ? "Open Home" : `Open ${row.usedBy}`} onClick={openRun} size="xs" tabIndex={-1} variant="ghost" />
+          <OcIconButton glyph={row.openRole === "home" ? "home" : "chat"} label={row.openRole === "home" ? t("workerEnv.view.openHomeAria") : t("workerEnv.view.openUsedByAria", { name: row.usedBy })} onClick={openRun} size="xs" tabIndex={-1} variant="ghost" />
         ) : onSelect ? (
-          <OcIconButton glyph="topology" label="Show its run in topology" onClick={() => onSelect({ kind: "run", id: row.runId })} size="xs" tabIndex={-1} variant="ghost" />
+          <OcIconButton glyph="topology" label={t("workerEnv.view.showRunInTopology")} onClick={() => onSelect({ kind: "run", id: row.runId })} size="xs" tabIndex={-1} variant="ghost" />
         ) : null}
         <OcIconButton
           glyph="viewAll"
-          label={`${row.title} room details`}
+          label={t("workerEnv.view.roomDetailsAria", { name: row.title })}
           onClick={() => dispatchOpenWorkerEnvironmentPane({ workerEnvironmentId: row.room.id, panelKind: "overview" })}
           size="xs"
           tabIndex={-1}
@@ -424,7 +441,7 @@ function RoomTableRow({ index, onFocus, onKeyDown, onOpenRun, onSelect, row, sur
   );
 }
 
-function RoomNotice({ action, detail, title }: { action?: ReactNode; detail: string; title: string }) {
+function RoomNotice({ action, detail, title }: { action?: ReactNode; detail: ReactNode; title: string }) {
   return (
     <div className="mx-auto w-full max-w-6xl px-panel pb-3">
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-token-border bg-token-main-surface-secondary p-3" role="alert">
@@ -457,6 +474,7 @@ function projectRooms(
   surfaces: AdmittedClientSurfaceDocument[],
   projectionLive: boolean,
   fixture: boolean,
+  t: Translate,
 ): RoomRow[] {
   const chats = new Map(chatRuns.map((run) => [run.runId, run]));
   const homeEeIds = new Set(chatRuns.filter((run) => run.clientSurfaceRole === "home").map((run) => run.eeId).filter(Boolean));
@@ -480,9 +498,13 @@ function projectRooms(
     const chat = chats.get(runId);
     const eeId = run?.eeId || room.eeId || projectId;
     const section: RoomSection = chat ? (chat.clientSurfaceRole === "home" ? "home" : "tasks") : taskEeIds.has(eeId) ? "tasks" : "system";
-    const usedBy = chat ? (chat.clientSurfaceRole === "home" ? "Home" : chat.title) : runId ? `Run ${shortId(runId, 12, 5)}` : "No run";
-    const presentation = roomPresentation(room, surfaces);
-    const state = roomState(room, projectionLive, fixture);
+    const usedBy = chat
+      ? (chat.clientSurfaceRole === "home" ? "Home" : chat.title)
+      : runId
+        ? t("workerEnv.view.usedByRun", { id: shortId(runId, 12, 5) })
+        : t("workerEnv.view.usedByNoRun");
+    const presentation = roomPresentation(room, surfaces, t);
+    const state = roomState(room, projectionLive, fixture, t);
     const clientSurfaceTitles = workerEnvironmentClientSurfaces(room.id, surfaces).map((surface) => surface.document.title);
     return {
       key: `${projectId}:${room.id}`,
@@ -503,7 +525,7 @@ function projectRooms(
   }).sort((left, right) => roomRecency(right.room) - roomRecency(left.room));
 }
 
-function roomPresentation(room: WorkerEnvironmentProjection, surfaces: AdmittedClientSurfaceDocument[]): { title: string; detail: string; glyph: GlyphName } {
+function roomPresentation(room: WorkerEnvironmentProjection, surfaces: AdmittedClientSurfaceDocument[], t: Translate): { title: string; detail: string; glyph: GlyphName } {
   const projectedSurface = primaryWorkerEnvironmentSurface(room);
   const document = primaryWorkerEnvironmentClientSurface(room.id, surfaces);
   const surface = projectedSurface && workerEnvironmentPanelKind(projectedSurface) !== "connection" ? projectedSurface : null;
@@ -515,15 +537,17 @@ function roomPresentation(room: WorkerEnvironmentProjection, surfaces: AdmittedC
     document?.document.title ?? "",
   ].map((value) => value.trim()).find(Boolean);
   const roots = Array.from(new Set(room.surfaces.map((candidate) => candidate.root.trim()).filter(Boolean)));
-  const detail = location || toolSummary(room.tools) || roots[0] || room.root;
+  const detail = location || toolSummary(room.tools, t) || roots[0] || room.root;
   return {
-    title: sentenceCase(room.kind) || "Room",
-    detail: detail && roots.length > 1 && detail === roots[0] ? `${detail} +${roots.length - 1} more` : detail,
+    title: sentenceCase(room.kind) || t("workerEnv.view.roomFallback"),
+    detail: detail && roots.length > 1 && detail === roots[0]
+      ? t("workerEnv.view.detailMoreRoots", { detail, count: roots.length - 1 })
+      : detail,
     glyph: surface ? workerEnvironmentSurfaceGlyph(surface) : document?.document.glyph ?? "ee",
   };
 }
 
-function toolSummary(tools: string[]): string {
+function toolSummary(tools: string[], t: Translate): string {
   const groups = new Map<string, string[]>();
   for (const tool of tools) {
     const base = baseDynamicToolId(tool.trim());
@@ -540,22 +564,23 @@ function toolSummary(tools: string[]): string {
     const [[family, operations]] = [...groups.entries()];
     return operations.length ? `${sentenceCase(family)}: ${operations.map(spacedIdentifier).join(", ")}` : sentenceCase(family);
   }
-  return `${[...groups.keys()].map(spacedIdentifier).join(", ")} tools`.replace(/^./, (letter) => letter.toUpperCase());
+  const names = [...groups.keys()].map(spacedIdentifier).join(", ").replace(/^./, (letter) => letter.toUpperCase());
+  return t("workerEnv.view.toolsSummary", { names });
 }
 
-function roomState(room: WorkerEnvironmentProjection, projectionLive: boolean, fixture: boolean): RoomState {
+function roomState(room: WorkerEnvironmentProjection, projectionLive: boolean, fixture: boolean, t: Translate): RoomState {
   const lifecycle = room.lifecycle.toLowerCase();
   const status = room.status.toLowerCase();
-  const detail = Array.from(new Set([lifecycle, status].filter(Boolean))).map(sentenceCase).join(" · ");
+  const detail = Array.from(new Set([lifecycle, status].filter(Boolean))).map((value) => statusText(value, t)).join(" · ");
   const failed = [lifecycle, status].some((value) => ["failed", "blocked", "error", "denied"].includes(value));
   const disconnected = lifecycle === "active" && ["closed", "released", "offline"].includes(status);
-  if (failed) return { filter: "attention", label: "Failed", tone: "danger", detail };
-  if (disconnected) return { filter: "attention", label: "Disconnected", tone: "danger", detail };
-  if (lifecycle === "released") return { filter: "closed", label: "Closed", tone: "neutral", detail };
-  if (fixture) return { filter: "other", label: "Sample", tone: "neutral", detail };
-  if (!projectionLive) return { filter: "other", label: "Last seen", tone: "neutral", detail };
-  if (room.live) return { filter: "open", label: "Open", tone: "success", detail };
-  return { filter: "other", label: sentenceCase(status || lifecycle) || "Unknown", tone: "neutral", detail };
+  if (failed) return { filter: "attention", label: statusText("failed", t), tone: "danger", detail };
+  if (disconnected) return { filter: "attention", label: statusText("disconnected", t), tone: "danger", detail };
+  if (lifecycle === "released") return { filter: "closed", label: statusText("closed", t), tone: "neutral", detail };
+  if (fixture) return { filter: "other", label: t("workerEnv.view.stateSample"), tone: "neutral", detail };
+  if (!projectionLive) return { filter: "other", label: t("workerEnv.view.stateLastSeen"), tone: "neutral", detail };
+  if (room.live) return { filter: "open", label: statusText("open", t), tone: "success", detail };
+  return { filter: "other", label: statusText(status || lifecycle || "unknown", t), tone: "neutral", detail };
 }
 
 function roomRecency(room: WorkerEnvironmentProjection): number {

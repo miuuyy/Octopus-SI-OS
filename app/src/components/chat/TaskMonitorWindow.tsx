@@ -11,9 +11,12 @@ import { Glyph } from "../IconGlyphs";
 import { ShellTooltip } from "../shell/ShellTooltip";
 import { defaultWorkerEnvironmentPaneTarget } from "../worker-environment/workerEnvironmentPane";
 import { MessageContent } from "./MessageContent";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
+import { statusText } from "../../statusText";
 import "./chat.css";
 
 export function TaskMonitorWindow({ accessProfile }: { accessProfile: OctopusClientAccessProfile }) {
+  const t = useTranslate();
   const runId = useMemo(() => new URLSearchParams(window.location.search).get("runId")?.trim() ?? "", []);
   const generation = useProjectionGeneration();
   const topology = useRuntimeTopology(Boolean(runId), runId ? [runId] : []);
@@ -22,6 +25,7 @@ export function TaskMonitorWindow({ accessProfile }: { accessProfile: OctopusCli
   const [messages, setMessages] = useState<ChatRunMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [missingRunId, setMissingRunId] = useState(false);
   const [pinned, setPinned] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
   const messagesReadRef = useRef({ runId: "", revision: "" });
@@ -38,26 +42,28 @@ export function TaskMonitorWindow({ accessProfile }: { accessProfile: OctopusCli
     && !["item_started", "turn_started", "turn_completed", "model_verification", "rate_limits"].includes(message.eventKind ?? "")
     && (message.text.trim() || message.attachments.length)
   )).slice(-14);
+  const errorLabel = missingRunId ? t("chat.taskMonitor.requiresRunId") : error;
   const statusLabel = loading && !run
-    ? "Reading task"
+    ? t("chat.taskMonitor.readingTask")
     : run?.turnState === "working"
-      ? "Working"
+      ? t("chat.taskMonitor.working")
       : run?.turnState === "waiting"
-        ? "Waiting for output"
+        ? t("chat.taskMonitor.waitingForOutput")
         : run?.turnState === "failed"
-          ? "Needs attention"
-      : error
-        ? "Unavailable"
+          ? t("chat.taskMonitor.needsAttention")
+      : errorLabel
+        ? t("chat.taskMonitor.unavailable")
         : run
-          ? "Ready"
+          ? t("chat.taskMonitor.ready")
           : visibleMessages.length
-            ? "Recorded evidence"
-            : "Unavailable";
+            ? t("chat.taskMonitor.recordedEvidence")
+            : t("chat.taskMonitor.unavailable");
 
   useEffect(() => {
     let cancelled = false;
+    setMissingRunId(!runId);
     if (!runId) {
-      setError("Task Monitor requires a projected run id.");
+      setError("");
       setLoading(false);
       return () => { cancelled = true; };
     }
@@ -81,8 +87,8 @@ export function TaskMonitorWindow({ accessProfile }: { accessProfile: OctopusCli
   }, [generation, runId]);
 
   useEffect(() => {
-    document.title = `${run?.title || "Task Monitor"} — Octopus`;
-  }, [run?.title]);
+    document.title = t("chat.taskMonitor.documentTitle", { title: run?.title || t("chat.taskMonitor.title") });
+  }, [run?.title, t]);
 
   useEffect(() => {
     const node = scrollRef.current;
@@ -104,44 +110,44 @@ export function TaskMonitorWindow({ accessProfile }: { accessProfile: OctopusCli
     <main className="task-monitor-window">
       <header className="task-monitor-titlebar">
         <div className="task-monitor-titlebar-left">
-          <ShellTooltip label="Dismiss"><button aria-label="Dismiss Task Monitor" onClick={closeWindow} type="button"><Glyph name="close" size={15} /></button></ShellTooltip>
+          <ShellTooltip label={t("chat.taskMonitor.dismiss")}><button aria-label={t("chat.taskMonitor.dismissAria")} onClick={closeWindow} type="button"><Glyph name="close" size={15} /></button></ShellTooltip>
         </div>
-        <div className="task-monitor-titlebar-title"><span>{run?.title || "Task Monitor"}</span></div>
+        <div className="task-monitor-titlebar-title"><span>{run?.title || t("chat.taskMonitor.title")}</span></div>
         <div className="task-monitor-titlebar-actions">
-          <ShellTooltip label={pinned ? "Stop keeping on top" : "Keep on top"}><button aria-label={pinned ? "Stop keeping on top" : "Keep on top"} aria-pressed={pinned} className={pinned ? "is-active" : ""} onClick={togglePinned} type="button"><Glyph name="pin" size={15} /></button></ShellTooltip>
-          <ShellTooltip label="Open in main window"><button aria-label="Open in main window" onClick={openMain} type="button"><Glyph name="openExternal" size={15} /></button></ShellTooltip>
+          <ShellTooltip label={pinned ? t("chat.taskMonitor.stopOnTop") : t("chat.taskMonitor.keepOnTop")}><button aria-label={pinned ? t("chat.taskMonitor.stopOnTop") : t("chat.taskMonitor.keepOnTop")} aria-pressed={pinned} className={pinned ? "is-active" : ""} onClick={togglePinned} type="button"><Glyph name="pin" size={15} /></button></ShellTooltip>
+          <ShellTooltip label={t("chat.taskMonitor.openInMain")}><button aria-label={t("chat.taskMonitor.openInMain")} onClick={openMain} type="button"><Glyph name="openExternal" size={15} /></button></ShellTooltip>
         </div>
       </header>
 
       <section className="task-monitor-status">
-        <span className={`task-monitor-status-dot${run?.turnState === "working" ? " is-working" : run?.turnState === "failed" || error || (!loading && !run && !visibleMessages.length) ? " is-error" : ""}`} />
+        <span className={`task-monitor-status-dot${run?.turnState === "working" ? " is-working" : run?.turnState === "failed" || errorLabel || (!loading && !run && !visibleMessages.length) ? " is-error" : ""}`} />
         <strong>{statusLabel}</strong>
         {run?.providerInterfaceId ? <span>{run.providerInterfaceId}</span> : null}
         {run?.turnState === "working" ? <span className="composer-spinner" /> : null}
       </section>
 
       <div className="task-monitor-scroll" ref={scrollRef}>
-        {loading && !visibleMessages.length ? <TaskMonitorState label="Reading projected task…" loading /> : null}
-        {!loading && error ? <TaskMonitorState label={error} /> : null}
-        {!loading && !error && !visibleMessages.length ? <TaskMonitorState label="No admitted messages are projected for this task." /> : null}
+        {loading && !visibleMessages.length ? <TaskMonitorState label={t("chat.taskMonitor.readingProjectedTask")} loading /> : null}
+        {!loading && errorLabel ? <TaskMonitorState label={errorLabel} /> : null}
+        {!loading && !errorLabel && !visibleMessages.length ? <TaskMonitorState label={t("chat.taskMonitor.noAdmittedMessages")} /> : null}
         {visibleMessages.map((message) => (
           <article className={`task-monitor-message is-${message.role}${message.error ? " is-error" : ""}`} key={message.id}>
-            <header><span>{messageTitle(message)}</span><time>{formatTime(message.createdAtMs)}</time></header>
+            <header><span>{messageTitle(message, t)}</span><time>{formatTime(message.createdAtMs)}</time></header>
             {message.role === "assistant" ? <MessageContent text={message.text} /> : <p>{message.text}</p>}
-            {message.attachments.length ? <small>{message.attachments.length} attachment{message.attachments.length === 1 ? "" : "s"}</small> : null}
+            {message.attachments.length ? <small>{t(message.attachments.length === 1 ? "chat.taskMonitor.attachmentCount_one" : "chat.taskMonitor.attachmentCount_other", { count: message.attachments.length })}</small> : null}
           </article>
         ))}
-        {run?.turnState === "working" ? <div className="task-monitor-live-edge"><span className="composer-spinner" />Receiving admitted output</div> : null}
+        {run?.turnState === "working" ? <div className="task-monitor-live-edge"><span className="composer-spinner" />{t("chat.taskMonitor.receivingOutput")}</div> : null}
       </div>
 
       {workerEnvironments.length ? (
-        <section className="task-monitor-environments" aria-label="Worker Environments">
-          <header><span>Worker environments</span><small>{workerEnvironments.length}</small></header>
+        <section className="task-monitor-environments" aria-label={t("chat.taskMonitor.workerEnvironmentsAria")}>
+          <header><span>{t("chat.taskMonitor.workerEnvironments")}</span><small>{workerEnvironments.length}</small></header>
           <div>
             {workerEnvironments.map((environment) => (
               <button key={environment.id} onClick={() => openWorkerEnvironment(runId, environment, clientSurfaces.workerEnvironmentSurfaces)} type="button">
                 <Glyph name="environment" size={14} />
-                <span><strong>{environment.label}</strong><small>{environment.status}</small></span>
+                <span><strong>{environment.label}</strong><small>{statusText(environment.status, t)}</small></span>
                 <Glyph name="openExternal" size={12} />
               </button>
             ))}
@@ -153,13 +159,14 @@ export function TaskMonitorWindow({ accessProfile }: { accessProfile: OctopusCli
 }
 
 export function TaskMonitorAccessUnavailable() {
+  const t = useTranslate();
   return (
     <main className="task-monitor-window">
       <header className="task-monitor-titlebar">
-        <div className="task-monitor-titlebar-left"><button aria-label="Dismiss Task Monitor" onClick={closeWindow} type="button"><Glyph name="close" size={15} /></button></div>
-        <div className="task-monitor-titlebar-title"><span>Task Monitor</span></div>
+        <div className="task-monitor-titlebar-left"><button aria-label={t("chat.taskMonitor.dismissAria")} onClick={closeWindow} type="button"><Glyph name="close" size={15} /></button></div>
+        <div className="task-monitor-titlebar-title"><span>{t("chat.taskMonitor.title")}</span></div>
       </header>
-      <TaskMonitorState label="Unlock the main application before opening a projected task monitor." />
+      <TaskMonitorState label={t("chat.taskMonitor.unlockFirst")} />
     </main>
   );
 }
@@ -191,13 +198,13 @@ function openWorkerEnvironment(
   }).catch((failure) => appToast.danger(formatFailure(failure)));
 }
 
-function messageTitle(message: ChatRunMessage): string {
-  if (message.eventKind === "steering") return "Steer";
-  if (message.eventKind === "tool") return "Tool activity";
-  if (message.eventKind === "plan") return "Plan";
-  if (message.eventKind === "web_search") return "Web search";
-  if (message.eventKind === "approval" || message.eventKind === "elicitation" || message.eventKind === "user_input") return "Operator request";
-  return message.role === "user" ? "Operator" : message.error ? "Error" : "Octopus";
+function messageTitle(message: ChatRunMessage, t: Translate): string {
+  if (message.eventKind === "steering") return t("chat.taskMonitor.titleSteer");
+  if (message.eventKind === "tool") return t("chat.taskMonitor.titleToolActivity");
+  if (message.eventKind === "plan") return t("chat.taskMonitor.titlePlan");
+  if (message.eventKind === "web_search") return t("chat.taskMonitor.titleWebSearch");
+  if (message.eventKind === "approval" || message.eventKind === "elicitation" || message.eventKind === "user_input") return t("chat.taskMonitor.titleOperatorRequest");
+  return message.role === "user" ? t("chat.taskMonitor.titleOperator") : message.error ? t("chat.taskMonitor.titleError") : "Octopus";
 }
 
 function formatTime(value: number): string {

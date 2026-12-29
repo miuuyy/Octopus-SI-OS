@@ -13,7 +13,10 @@ import { ApplicationLogo } from "../applications/ApplicationLogo";
 import { dashboardViews } from "./DashboardViewMenu";
 import { isFixedDashboardSurfaceId } from "../../shell/clientWorkspaces";
 import { Glyph } from "../IconGlyphs";
+import { useTranslate } from "../../i18n/I18nProvider";
 import { TasksPanel } from "./TasksPanel";
+import { driverLabel } from "../../driverCopy";
+import type { Translate } from "../../i18n/I18nProvider";
 
 const MENU_CATALOG_LIMIT = 10;
 
@@ -51,6 +54,7 @@ export function NavigationMenuBar({
   tasksInMenu: boolean;
   tasksNavigation: (done: () => void) => ReactNode;
 }) {
+  const t = useTranslate();
   const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
   const barRef = useRef<HTMLElement>(null);
   const destinations = clientNavigationDestinations.filter((destination) =>
@@ -68,20 +72,20 @@ export function NavigationMenuBar({
     if (command === "toggle_sidebar" && tasksInMenu) setOpenMenu((value) => value === "tasks" ? null : "tasks");
   }), [tasksInMenu]);
   const applications = useMemo(() => menuApplications(contexts), [contexts]);
-  const drivers = useMemo(() => menuDrivers(contexts), [contexts]);
+  const drivers = useMemo(() => menuDrivers(contexts, t), [contexts, t]);
   const views = useMemo(() => dashboardViews(surfaces, pinnedViewIds), [pinnedViewIds, surfaces]);
   const activeView = activeSection === "dashboard" ? views.find((view) => view.id === activeSurfaceId) : undefined;
   const activeViewPinned = pinnedViewIds.includes(activeSurfaceId);
 
   const content: Record<CatalogMenuId, ReactNode> = {
     applications: <CatalogMenu
-      browseLabel="Browse applications"
+      browseLabel={t("nav.browseApplications")}
       items={applications}
       onBrowse={() => onNavigate("applications", { view: "browse" })}
       onOpen={(applicationId) => onNavigate("applications", { applicationId })}
     />,
     drivers: <CatalogMenu
-      browseLabel="Browse drivers"
+      browseLabel={t("nav.browseDrivers")}
       items={drivers}
       onBrowse={() => onNavigate("drivers")}
       onOpen={(id) => { requestDriverFocus(id); onNavigate("drivers"); }}
@@ -98,7 +102,7 @@ export function NavigationMenuBar({
     {activeView && !isFixedDashboardSurfaceId(activeView.id) ? <>
       <OcMenuSeparator />
       <OcMenuItem
-        label={`${activeViewPinned ? "Unpin" : "Pin"} ${activeView.label}`}
+        label={activeViewPinned ? t("nav.unpin", { name: activeView.label }) : t("nav.pin", { name: activeView.label })}
         leadingIcon="pin"
         onClick={() => onPinnedViewIdsChange(activeViewPinned ? pinnedViewIds.filter((id) => id !== activeView.id) : [...pinnedViewIds, activeView.id])}
         role="menuitem"
@@ -115,20 +119,20 @@ export function NavigationMenuBar({
   };
 
   return (
-    <nav aria-label="App navigation" className="navigation-rail" data-app-navigation-rail="true" onKeyDown={moveBarFocus} ref={barRef}>
+    <nav aria-label={t("nav.appNavigation")} className="navigation-rail" data-app-navigation-rail="true" onKeyDown={moveBarFocus} ref={barRef}>
       {destinations.map((destination) => {
         const current = !homeIsDesktop && destination.id === activeSection;
         if (destination.id === "home" || destination.id === "inbox") {
           return <button
             aria-current={current ? "page" : undefined}
-            aria-label={destination.label}
+            aria-label={t(destination.labelKey)}
             className="navigation-menu-item no-drag"
             data-navigation-destination={destination.id}
             key={destination.id}
             onClick={() => { setOpenMenu(null); onNavigate(destination.id); }}
             onPointerEnter={() => setOpenMenu(null)}
             type="button"
-          ><Glyph className="icon-xs navigation-menu-glyph" name={current ? destination.selectedGlyph : destination.glyph} size={16} /><span className="navigation-menu-label">{destination.label}</span></button>;
+          ><Glyph className="icon-xs navigation-menu-glyph" name={current ? destination.selectedGlyph : destination.glyph} size={16} /><span className="navigation-menu-label">{t(destination.labelKey)}</span></button>;
         }
         const id = destination.id;
         if (id === "tasks") {
@@ -137,7 +141,7 @@ export function NavigationMenuBar({
               aria-current={current ? "page" : undefined}
               aria-expanded={tasksInMenu ? tasksOpen : undefined}
               aria-haspopup={tasksInMenu ? "dialog" : undefined}
-              aria-label={working > 0 ? `${destination.label}, ${working} working` : destination.label}
+              aria-label={working > 0 ? `${t(destination.labelKey)}, ${working} working` : t(destination.labelKey)}
               className="navigation-menu-item no-drag"
               data-navigation-destination={id}
               data-state={tasksOpen ? "open" : "closed"}
@@ -151,7 +155,7 @@ export function NavigationMenuBar({
               type="button"
             >
               <Glyph className="icon-xs navigation-menu-glyph" name={current ? destination.selectedGlyph : destination.glyph} size={16} />
-              <span className="navigation-menu-label">{destination.label}</span>
+              <span className="navigation-menu-label">{t(destination.labelKey)}</span>
               {working > 0 ? <span aria-hidden="true" className="navigation-menu-count">{working}</span> : null}
             </button>
             {tasksOpen ? <TasksPanel anchorRef={tasksAnchor} onClose={() => setOpenMenu((value) => value === "tasks" ? null : value)}>
@@ -164,7 +168,7 @@ export function NavigationMenuBar({
           glyph={<Glyph className="icon-xs navigation-menu-glyph" name={current ? destination.selectedGlyph : destination.glyph} size={16} />}
           id={id}
           key={id}
-          label={destination.label}
+          label={t(destination.labelKey)}
           menuOpen={openMenu !== null}
           onOpenChange={(open) => setOpenMenu((value) => open ? id : value === id ? null : value)}
           onStep={(event) => step(event, id)}
@@ -247,21 +251,16 @@ function menuApplications(contexts: readonly ChatExecutionContext[]): CatalogIte
   return sortedItems(items);
 }
 
-function menuDrivers(contexts: readonly ChatExecutionContext[]): CatalogItem[] {
+function menuDrivers(contexts: readonly ChatExecutionContext[], t: Translate): CatalogItem[] {
   const items = new Map<string, CatalogItem>();
   for (const context of contexts) for (const worker of context.workers) for (const driver of worker.drivers) {
-    items.set(driver.name, { id: driver.name, label: readableName(driver.name) });
+    items.set(driver.name, { id: driver.name, label: driverLabel(driver.name, t) });
   }
   return sortedItems(items);
 }
 
 function sortedItems(items: ReadonlyMap<string, CatalogItem>): CatalogItem[] {
   return [...items.values()].sort((left, right) => left.label.localeCompare(right.label));
-}
-
-function readableName(name: string): string {
-  const text = name.replace(/[_-]+/g, " ").trim();
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function moveBarFocus(event: KeyboardEvent<HTMLElement>): void {

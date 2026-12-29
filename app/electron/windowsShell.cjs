@@ -1,6 +1,7 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
+const { mainTranslate } = require("../shared/i18n/messages.ts");
 
 const WINDOWS_APP_ID = "com.octopus.os";
 const NEW_WINDOW_ARGUMENT = "--octopus-new-window";
@@ -244,7 +245,8 @@ function unreadIcon(nativeImage, systemPreferences) {
 }
 
 function createWindowsShell({ app, Tray, Menu, Notification, nativeImage, nativeTheme, systemPreferences, screen, iconPath, executable,
-  entries, selected, focus, show, newWindow, authenticated, dispatch, refresh, minimum, report }) {
+  entries, selected, focus, show, newWindow, authenticated, dispatch, refresh, minimum, report,
+  translate = (key, params) => mainTranslate("en", key, params) }) {
   const tray = new Tray(iconPath);
   let owner = null;
   let unread = 0;
@@ -277,7 +279,7 @@ function createWindowsShell({ app, Tray, Menu, Notification, nativeImage, native
     });
   }
   function syncBadge() {
-    const label = unread === 1 ? "1 unread item" : unread + " unread items";
+    const label = unread === 1 ? translate("menu.tray.unreadOne") : translate("menu.tray.unreadMany", { count: unread });
     tray.setToolTip(unread ? "Octopus · " + label : "Octopus");
     if (!owner || owner.isDestroyed()) return;
     owner.setOverlayIcon(unread ? unreadIcon(nativeImage, systemPreferences) : null, unread ? label : "");
@@ -308,19 +310,24 @@ function createWindowsShell({ app, Tray, Menu, Notification, nativeImage, native
       },
     });
     tray.popUpContextMenu(Menu.buildFromTemplate([
-      { label: "&Show Octopus", click: show },
-      { label: "New &Window", enabled: Boolean(token), click: () => newWindow(source) },
-      command("New &Task", "new_chat"),
-      command("Open &Home", "open_voice"),
+      { label: translate("menu.tray.show"), click: show },
+      { label: translate("menu.tray.newWindow"), enabled: Boolean(token), click: () => newWindow(source) },
+      command(translate("menu.tray.newTask"), "new_chat"),
+      command(translate("menu.tray.openHome"), "open_voice"),
       { type: "separator" },
-      command("Settin&gs…", "open_settings"),
-      { label: "E&xit Octopus", click: () => app.quit() },
+      command(translate("menu.tray.settings"), "open_settings"),
+      { label: translate("menu.tray.exit"), click: () => app.quit() },
     ]));
   }
-  if (app.isPackaged && !app.setUserTasks([{
-    program: executable, arguments: NEW_WINDOW_ARGUMENT, iconPath: executable,
-    iconIndex: 0, title: "New window", description: "Open a new Octopus window",
-  }])) report("Windows did not accept the Octopus Jump List.");
+  function syncJumpList() {
+    if (!app.isPackaged) return;
+    if (!app.setUserTasks([{
+      program: executable, arguments: NEW_WINDOW_ARGUMENT, iconPath: executable,
+      iconIndex: 0, title: translate("menu.tray.jumpListNewWindowTitle"),
+      description: translate("menu.tray.jumpListNewWindowDescription"),
+    }])) report("Windows did not accept the Octopus Jump List.");
+  }
+  syncJumpList();
   tray.on("click", show);
   tray.on("right-click", contextMenu);
   syncBadge();
@@ -349,7 +356,13 @@ function createWindowsShell({ app, Tray, Menu, Notification, nativeImage, native
     screen.removeListener("display-metrics-changed", displaysChanged);
     tray.destroy();
   }
-  return { setUnread, clear, dispose, showNotification };
+  return {
+    setUnread, clear, dispose, showNotification,
+    refreshLanguage() {
+      syncBadge();
+      syncJumpList();
+    },
+  };
 }
 
 module.exports = {

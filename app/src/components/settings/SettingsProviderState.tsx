@@ -4,6 +4,7 @@ import type { OctopusProviderInterface } from "../../electron";
 import { readProviderInterfaces } from "../../projectionClient";
 import { useProjectionGeneration } from "../../projectionLive";
 import { ProviderUsage } from "../ProviderUsage";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export type ProviderState = {
   providers: OctopusProviderInterface[];
@@ -14,25 +15,28 @@ export type ProviderState = {
 };
 
 function SettingsProviderFacts({ provider }: { provider: OctopusProviderInterface }) {
+  const t = useTranslate();
+  const notDeclared = t("settings.provider.notDeclared");
   return (
     <dl className="settings-provider-facts">
-      <div><dt>Model</dt><dd>{provider.model || "Not declared"}</dd></div>
-      <div><dt>Reasoning effort</dt><dd>{provider.reasoningEffort || "Not declared"}</dd></div>
-      <div><dt>Driver</dt><dd title={provider.runtimeHandlerRef}>{provider.runtimeHandlerRef || "Not declared"}</dd></div>
-      <div><dt>Interface id</dt><dd title={provider.id}>{provider.id}</dd></div>
+      <div><dt>{t("settings.provider.model")}</dt><dd>{provider.model || notDeclared}</dd></div>
+      <div><dt>{t("settings.provider.reasoningEffort")}</dt><dd>{provider.reasoningEffort || notDeclared}</dd></div>
+      <div><dt>{t("settings.provider.driver")}</dt><dd title={provider.runtimeHandlerRef}>{provider.runtimeHandlerRef || notDeclared}</dd></div>
+      <div><dt>{t("settings.provider.interfaceId")}</dt><dd title={provider.id}>{provider.id}</dd></div>
     </dl>
   );
 }
 
 export function ProviderSummary({ provider, compact = false }: { provider: OctopusProviderInterface; compact?: boolean }) {
+  const t = useTranslate();
   return (
     <div className={`settings-provider-summary ${compact ? "is-compact" : ""}`}>
       <div className="settings-provider-title">
         <div>
           <strong>{provider.label}</strong>
-          <span>{provider.sourceNames.length ? provider.sourceNames.join(", ") : "No declared source name"}</span>
+          <span>{provider.sourceNames.length ? provider.sourceNames.join(", ") : t("settings.provider.noSourceName")}</span>
         </div>
-        <OcStatus label="Declared" tone="success" />
+        <OcStatus label={t("settings.provider.declared")} tone="success" />
       </div>
       <SettingsProviderFacts provider={provider} />
     </div>

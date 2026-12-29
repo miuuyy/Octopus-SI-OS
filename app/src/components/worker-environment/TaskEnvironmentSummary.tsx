@@ -2,6 +2,8 @@ import { useId, useState } from "react";
 import type { AdmittedClientSurfaceDocument } from "../../client-surfaces/types";
 import type { WorkerEnvironmentProjection, WorkerEnvironmentSurfaceProjection } from "../../data/topology";
 import { OcIconButton } from "../../design-system/components";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
+import { statusText } from "../../statusText";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import { ShellTooltip } from "../shell/ShellTooltip";
 import { paneWorkerEnvironmentSurfaceLabel, workerEnvironmentClientSurfaces, type WorkerEnvironmentPaneTarget } from "./workerEnvironmentPane";
@@ -41,10 +43,12 @@ function RoomSummary({ environment, workspaces, available, customViews, defaultC
   onOpen: Props["onOpen"];
 }) {
   const [expanded, setExpanded] = useState(!defaultCollapsed);
+  const t = useTranslate();
   const contentId = useId();
   const name = workspaces.length === 1 ? environmentRootName(workspaces[0].root) : environment.label || environment.kind || environment.id;
-  const state = [...new Set([environment.lifecycle, environment.status].map(readableState).filter(Boolean))].join(" · ");
+  const state = [...new Set([environment.lifecycle, environment.status].map((value) => readableState(value, t)).filter(Boolean))].join(" · ");
   const identity = [environment.id, environment.root, environment.lifecycle, environment.status].filter(Boolean).join(" · ");
+  const detailsLabel = t("workerEnv.taskSummary.detailsFor", { name });
   return (
     <section className="task-environment-room" aria-label={name}>
       <header className="task-environment-heading">
@@ -53,8 +57,8 @@ function RoomSummary({ environment, workspaces, available, customViews, defaultC
           <Glyph className={`task-environment-chevron${expanded ? " is-expanded" : ""}`} name="chevronDown" size={12} />
         </button>
         {state ? <span className="task-environment-state" title={identity}>{state}</span> : null}
-        <ShellTooltip label={`Details for ${name}`}>
-          <OcIconButton appearance="compact" glyph="more" label={`Details for ${name}`} onClick={() => onOpen(environment.id, "overview")} title="" />
+        <ShellTooltip label={detailsLabel}>
+          <OcIconButton appearance="compact" glyph="more" label={detailsLabel} onClick={() => onOpen(environment.id, "overview")} title="" />
         </ShellTooltip>
       </header>
       <div className="task-environment-room-body" id={contentId} hidden={!expanded}>
@@ -68,7 +72,7 @@ function RoomSummary({ environment, workspaces, available, customViews, defaultC
             { documentId: view.document.id, revision: view.document.revision, sourceDigest: view.sourceDigest },
           )} />;
         })}
-        {!workspaces.length && !available.length && !customViews.length ? <p className="task-environment-empty">No surfaces reported</p> : null}
+        {!workspaces.length && !available.length && !customViews.length ? <p className="task-environment-empty">{t("workerEnv.taskSummary.noSurfaces")}</p> : null}
       </div>
     </section>
   );
@@ -81,14 +85,15 @@ function WorkspaceSummary({ workspace, showHeading, onOpen }: {
 }) {
   const { environment, root, surfaces } = workspace;
   const revision = workspaceRevision(workspace);
+  const t = useTranslate();
   return (
-    <div className="task-environment-workspace" aria-label={`${environmentRootName(root)} workspace`}>
+    <div className="task-environment-workspace" aria-label={t("workerEnv.taskSummary.workspaceAria", { name: environmentRootName(root) })}>
       {showHeading ? <h3>{environmentRootName(root)}</h3> : null}
       <div className="task-environment-root" title={root}>{root}</div>
       {revision.branch || revision.conflict ? <EnvironmentRow
         glyph="worktree"
-        label={revision.conflict ? "Conflicting branch reports" : revision.branch}
-        meta={!revision.conflict && revision.base ? `from ${revision.base}` : ""}
+        label={revision.conflict ? t("workerEnv.taskSummary.conflictingBranch") : revision.branch}
+        meta={!revision.conflict && revision.base ? t("workerEnv.taskSummary.fromBase", { base: revision.base }) : ""}
       /> : null}
       <SurfaceList environment={environment} surfaces={surfaces} showRoots={false} onOpen={onOpen} />
     </div>
@@ -102,11 +107,12 @@ function SurfaceList({ environment, surfaces, showRoots = true, onOpen }: {
   onOpen: Props["onOpen"];
 }) {
   const [showAll, setShowAll] = useState(false);
+  const t = useTranslate();
   const visible = showAll ? surfaces : surfaces.slice(0, 4);
   return <>
     {visible.map((surface) => <SurfaceRow key={surface.id} surface={surface} environment={environment} showRoot={showRoots} onOpen={onOpen} />)}
     {surfaces.length > 4 ? <button className="task-environment-show-more" onClick={() => setShowAll((value) => !value)} type="button">
-      {showAll ? "Show less" : `Show ${surfaces.length - visible.length} more`}
+      {showAll ? t("workerEnv.taskSummary.showLess") : t("workerEnv.taskSummary.showMore", { count: surfaces.length - visible.length })}
     </button> : null}
   </>;
 }
@@ -118,11 +124,12 @@ function SurfaceRow({ environment, surface, showRoot, onOpen }: {
   onOpen: Props["onOpen"];
 }) {
   const panel = workerEnvironmentPanelKind(surface);
-  const meta = panel === "changes" ? projectedChangeStats(surface.data)
-    : [readableState(surface.status), surface.readOnly ? "Read-only" : ""].filter(Boolean).join(" · ");
+  const t = useTranslate();
+  const meta = panel === "changes" ? projectedChangeStats(surface.data, t)
+    : [readableState(surface.status, t), surface.readOnly ? t("workerEnv.taskSummary.readOnly") : ""].filter(Boolean).join(" · ");
   return <EnvironmentRow
     glyph={workerEnvironmentSurfaceGlyph(surface)}
-    label={panel === "changes" ? "Changes" : paneWorkerEnvironmentSurfaceLabel(environment, surface)}
+    label={panel === "changes" ? t("workerEnv.taskSummary.changes") : paneWorkerEnvironmentSurfaceLabel(environment, surface)}
     meta={meta}
     detail={showRoot ? surface.root || (panel === "terminal" && typeof surface.data.workspace === "string" ? surface.data.workspace : "") : ""}
     title={[surface.label, surface.id, surface.root, surface.status].filter(Boolean).join(" · ")}
@@ -152,7 +159,8 @@ function EnvironmentRow({ glyph, label, meta, detail, onClick, title }: {
     : <div className="task-summary-row is-compact is-static" title={title}>{content}</div>;
 }
 
-function readableState(value: string): string {
-  const state = value.trim().replace(/[_-]+/g, " ");
-  return state ? state[0].toUpperCase() + state.slice(1) : "";
+function readableState(value: string, t: Translate): string {
+  const state = value.trim();
+  if (!state) return "";
+  return statusText(state, t);
 }

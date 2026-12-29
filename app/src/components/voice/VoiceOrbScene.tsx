@@ -6,6 +6,8 @@ import { createOrbMarks, ORB_VOICE_SAMPLES, type OrbMarks } from "./voiceOrbMark
 import { deliverSceneFrame, offerSceneFrames } from "./sceneFrames";
 import { SCENE_RIPPLE_IGNORED_TARGETS, SCENE_RIPPLE_REACH, SCENE_RIPPLE_SECONDS } from "./sceneRipple";
 import type { VoicePhase } from "./useVoiceSession";
+import { useTranslate } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/catalog";
 
 export type VoiceOrbActivity =
   | { source: "preview" }
@@ -782,6 +784,7 @@ void main() {
 `;
 
 export function VoiceOrbScene({ activity, ambient = false, animated = true, orb = "digits", sceneSurface, formationSurface, onDispersed, phase, quietField = false, rippleSurface, sizeProbe, sphere = 0.235 }: Props) {
+  const t = useTranslate();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onDispersedRef = useRef(onDispersed);
   onDispersedRef.current = onDispersed;
@@ -795,7 +798,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
   formationSurfaceRef.current = formationSurface;
   const frameRef = useRef<OrbFrame>({ activity, ambient, orb, phase, quietField, sphere });
   const requestRenderRef = useRef<(() => void) | null>(null);
-  const [failure, setFailure] = useState("");
+  const [failure, setFailure] = useState<MessageKey | { message: string } | null>(null);
   const reducedMotion = useShouldReduceMotion();
   const staticScene = reducedMotion || !animated;
   frameRef.current = { activity, ambient, orb, phase, quietField, sphere };
@@ -811,7 +814,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
       premultipliedAlpha: false,
     });
     if (!gl) {
-      setFailure("WebGL 2 is required for the voice scene");
+      setFailure("home.orb.webglRequired");
       return;
     }
 
@@ -872,7 +875,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
       marks = createOrbMarks(gl, createProgram);
       dust = createWaveDust(gl, createProgram);
     } catch (error) {
-      setFailure(error instanceof Error && error.message ? error.message : "The voice scene could not start");
+      setFailure(error instanceof Error && error.message ? { message: error.message } : "home.orb.startFailed");
       return;
     }
 
@@ -1063,7 +1066,7 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
       window.cancelAnimationFrame(animationFrame);
       animationFrame = 0;
       requestRenderRef.current = null;
-      setFailure("The voice scene lost its graphics context");
+      setFailure("home.orb.contextLost");
     };
     requestRenderRef.current = () => {
       if (staticScene) draw(performance.now());
@@ -1214,7 +1217,9 @@ export function VoiceOrbScene({ activity, ambient = false, animated = true, orb 
     if (ambient && failure) onDispersedRef.current?.();
   }, [ambient, failure]);
 
-  if (failure) return <div className="voice-orb-scene-failure">{failure}</div>;
+  if (failure) {
+    return <div className="voice-orb-scene-failure">{typeof failure === "string" ? t(failure) : failure.message}</div>;
+  }
   return <canvas aria-hidden="true" className="voice-orb-canvas" ref={canvasRef} />;
 }
 

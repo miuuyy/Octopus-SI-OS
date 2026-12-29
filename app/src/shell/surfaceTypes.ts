@@ -2,6 +2,7 @@ import type { GlyphName } from "../components/IconGlyphs";
 import type { AdmittedClientSurfaceDocument, ClientSurfaceAdmissionVerdict, ClientSurfacePlacement } from "../client-surfaces/types";
 import type { ClientExtensionRegistryState } from "../extensions/types";
 import type { ProjectionReadMethod } from "../generated/projectionReadContract";
+import type { MessageKey } from "../i18n/catalog";
 
 export type SurfaceRendererKind =
   | "builtin.dashboard"
@@ -27,6 +28,7 @@ export type SurfaceChrome = {
   workspace: SurfaceWorkspaceMode;
   titlebarGlyph?: GlyphName;
   searchPlaceholder?: string;
+  searchPlaceholderKey?: MessageKey;
   usesTopology?: boolean;
 };
 
@@ -52,7 +54,9 @@ export type SurfaceStaticContent = {
 export type ClientSurfaceDescriptor = {
   id: string;
   label: string;
+  labelKey?: MessageKey;
   description?: string;
+  descriptionKey?: MessageKey;
   glyph: GlyphName;
   rendererKind: SurfaceRendererKind;
   order: number;

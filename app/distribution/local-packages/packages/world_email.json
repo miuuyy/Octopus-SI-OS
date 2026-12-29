@@ -11,7 +11,13 @@
     "description": "Hand the mail you allow to the tasks you connect, and let them reply, send and file email from your mailbox.",
     "developer": "Octopus",
     "category": "connector",
-    "icon": "email"
+    "icon": "email",
+    "localized": {
+      "zh-Hans": {
+        "name": "电子邮件",
+        "description": "把你允许的邮件交给你连接的任务，让它们从你的邮箱回复、发送和归档邮件。"
+      }
+    }
   },
   "members": [
     {

@@ -12,6 +12,7 @@ import type {
   OctopusWorkerEnvironmentWindowTarget,
 } from "../../electron";
 import { OcButton, OcIconButton, OcMenuItem, OcMenuMessage, OcMenuSurface } from "../../design-system/components";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import type { GlyphName } from "../IconGlyphs";
 import { Glyph } from "../IconGlyphs";
 import "./worker-environment.css";
@@ -89,6 +90,7 @@ const ENVIRONMENT_LAYOUT_STORAGE_KEY = "octopus.worker-environment-layouts.v1";
 const MAX_STORED_ENVIRONMENT_LAYOUTS = 60;
 
 export function RunEnvironmentView({ accessProfile, assistantCodeComments = [], maximized, onClose, onMaximizedChange, openPanelKind, openSurfaceId, openFilePath, openClientSurface, openRequestId = 0, run, surfaces = [], windowed = false, workerEnvironment }: Props) {
+  const t = useTranslate();
   const clientPreferences = useClientPreferences();
   const availableEnvironments = useMemo(() => {
     if (workerEnvironment) return [workerEnvironment];
@@ -104,8 +106,8 @@ export function RunEnvironmentView({ accessProfile, assistantCodeComments = [], 
     ?? availableEnvironments[0]
     ?? null;
   const panels = useMemo(
-    () => environmentPanels(environment, accessProfile, surfaces),
-    [accessProfile, environment, surfaces],
+    () => environmentPanels(environment, accessProfile, surfaces, t),
+    [accessProfile, environment, surfaces, t],
   );
   const refusedFixtureSurfaceCount = accessProfile === "live"
     ? workerEnvironmentProductSurfaces(environment?.surfaces ?? []).filter((surface) => surface.mode === "fixture").length
@@ -286,8 +288,8 @@ export function RunEnvironmentView({ accessProfile, assistantCodeComments = [], 
   if (!environment) {
     return (
       <EnvironmentUnavailable
-        detail="The client has no formed Worker Environment projection to resolve."
-        title="No Worker Environment"
+        detail={t("workerEnv.runEnv.unavailableDetail")}
+        title={t("workerEnv.runEnv.unavailableTitle")}
       />
     );
   }
@@ -299,7 +301,7 @@ export function RunEnvironmentView({ accessProfile, assistantCodeComments = [], 
     <section className="run-environment-view" ref={viewRef}>
       <header className="run-environment-tabbar">
         <button
-          aria-label="Worker Environment overview"
+          aria-label={t("workerEnv.runEnv.overviewAria")}
           className="run-environment-context"
           disabled={availableEnvironments.length < 2}
           onClick={(event) => {
@@ -307,17 +309,17 @@ export function RunEnvironmentView({ accessProfile, assistantCodeComments = [], 
             const rect = event.currentTarget.getBoundingClientRect();
             setEnvironmentMenu((current) => current ? null : { x: rect.left, y: rect.bottom + 4 });
           }}
-          title={projected ? environment.detail : "Not projected for this run"}
+          title={projected ? environment.detail : t("workerEnv.runEnv.notProjected")}
           type="button"
         >
           <Glyph name={workerEnvironmentGlyph(environment)} size={15} />
-          <span>{projected ? environment.label : "Worker Environment"}</span>
+          <span>{projected ? environment.label : t("workerEnv.runEnv.environmentFallback")}</span>
           <i className={`run-environment-state-dot is-${environment.live ? "active" : normalizeStatus(environment.status)}`} />
           {availableEnvironments.length > 1 ? <Glyph className="run-environment-context-chevron" name="chevronDown" size={12} /> : null}
         </button>
         <PaneTabStrip
           activeTabId={activePanelId}
-          ariaLabel="Worker Environment surfaces"
+          ariaLabel={t("workerEnv.runEnv.surfacesAria")}
           className="run-environment-tabs-shell"
           onCloseOtherTabs={closeOtherPanels}
           onCloseTabsToRight={closePanelsToRight}
@@ -332,7 +334,7 @@ export function RunEnvironmentView({ accessProfile, assistantCodeComments = [], 
           <OcIconButton
             aria-pressed={newTabOpen}
             glyph="plus"
-            label="New Worker Environment tab"
+            label={t("workerEnv.runEnv.newTab")}
             onClick={() => panelTabs.selectTab("")}
             selected={newTabOpen}
             size="sm"
@@ -343,13 +345,13 @@ export function RunEnvironmentView({ accessProfile, assistantCodeComments = [], 
               <OcIconButton
                 aria-pressed={maximized}
                 glyph="expand"
-                label={maximized ? "Restore panel width" : "Expand panel"}
+                label={maximized ? t("workerEnv.runEnv.restorePanelWidth") : t("workerEnv.runEnv.expandPanel")}
                 onClick={() => onMaximizedChange(!maximized)}
                 selected={maximized}
                 size="sm"
                 variant="ghost"
               />
-              <OcIconButton glyph="close" label="Close Worker Environment" onClick={onClose} size="sm" variant="ghost" />
+              <OcIconButton glyph="close" label={t("workerEnv.runEnv.closeEnvironment")} onClick={onClose} size="sm" variant="ghost" />
             </>
           ) : null}
         </div>
@@ -357,7 +359,7 @@ export function RunEnvironmentView({ accessProfile, assistantCodeComments = [], 
 
       {environmentMenu ? createPortal((
         <OcMenuSurface
-          aria-label="Worker Environments"
+          aria-label={t("workerEnv.runEnv.menuAria")}
           data-settings-layer="true"
           className="run-environment-context-menu"
           role="menu"
@@ -434,13 +436,14 @@ export function WorkerEnvironmentSurfacePanel({ accessProfile, assistantCodeComm
   run: RunProjection | null;
   surface: WorkerEnvironmentSurfaceProjection | null;
 }) {
+  const t = useTranslate();
   const panel: EnvironmentPanel = document
     ? { document, id: `client:${document.document.id}:${document.sourceDigest}`, kind: "custom", label: document.document.title, glyph: document.document.glyph }
     : surface && filePath
     ? { id: filePanelId(surface.id, filePath), kind: "file", label: basename(filePath), glyph: "file", filePath, surface }
     : surface
       ? environmentPanelFromSurface(environment, surface)
-      : { id: "overview", kind: "overview", label: "Overview", glyph: "ee" };
+      : { id: "overview", kind: "overview", label: t("workerEnv.runEnv.overviewLabel"), glyph: "ee" };
   return (
     <EnvironmentPanelErrorBoundary resetKey={`${environment.id}:${panel.id}`}>
       <EnvironmentPanelContent
@@ -476,11 +479,21 @@ class EnvironmentPanelErrorBoundary extends Component<{
     if (!this.state.failed) return this.props.children;
     return (
       <div className="we-panel-render-error" role="alert">
-        <strong>Tab content couldn&apos;t render</strong>
-        <OcButton onClick={() => this.setState({ failed: false })} size="sm" variant="secondary">Try again</OcButton>
+        <strong><PanelRenderErrorCopy /></strong>
+        <PanelRenderRetry onClick={() => this.setState({ failed: false })} />
       </div>
     );
   }
+}
+
+function PanelRenderErrorCopy() {
+  const t = useTranslate();
+  return <>{t("workerEnv.runEnv.renderErrorTitle")}</>;
+}
+
+function PanelRenderRetry({ onClick }: { onClick: () => void }) {
+  const t = useTranslate();
+  return <OcButton onClick={onClick} size="sm" variant="secondary">{t("workerEnv.runEnv.tryAgain")}</OcButton>;
 }
 
 function EnvironmentPanelContent({ accessProfile, active, assistantCodeComments = [], environment, onOpenFile, panel, run }: {
@@ -492,12 +505,13 @@ function EnvironmentPanelContent({ accessProfile, active, assistantCodeComments 
   panel: EnvironmentPanel;
   run: RunProjection | null;
 }) {
+  const t = useTranslate();
   if (accessProfile === "live" && panel.surface?.mode === "fixture") {
     return (
       <LiveSurfaceEmpty
-        detail="Fixture surfaces belong to the isolated Test profile and cannot be opened by Administrator."
+        detail={t("workerEnv.runEnv.fixtureRefusedDetail")}
         glyph="ee"
-        title="Test-only surface refused"
+        title={t("workerEnv.runEnv.fixtureRefusedTitle")}
       />
     );
   }
@@ -526,6 +540,7 @@ function EnvironmentLauncher({ panels, refusedFixtureSurfaceCount, onOpen }: {
   onOpen: (panel: string) => void;
 }) {
   const [query, setQuery] = useState("");
+  const t = useTranslate();
   const normalizedQuery = query.trim().toLowerCase();
   const visiblePanels = normalizedQuery
     ? panels.filter((panel) => `${panel.label} ${panel.kind} ${panel.surface?.protocol ?? ""}`.toLowerCase().includes(normalizedQuery))
@@ -536,24 +551,24 @@ function EnvironmentLauncher({ panels, refusedFixtureSurfaceCount, onOpen }: {
         {panels.length > 6 ? (
           <label className="we-new-tab-search">
             <Glyph name="search" size={14} />
-            <input aria-label="Search Worker Environment tools" autoFocus onChange={(event) => setQuery(event.currentTarget.value)} placeholder="Search tools" value={query} />
-            {query ? <button aria-label="Clear surface search" onClick={() => setQuery("")} type="button"><Glyph name="close" size={12} /></button> : null}
+            <input aria-label={t("workerEnv.runEnv.searchAria")} autoFocus onChange={(event) => setQuery(event.currentTarget.value)} placeholder={t("workerEnv.runEnv.searchPlaceholder")} value={query} />
+            {query ? <button aria-label={t("workerEnv.runEnv.clearSearch")} onClick={() => setQuery("")} type="button"><Glyph name="close" size={12} /></button> : null}
           </label>
         ) : null}
         {visiblePanels.length ? (
           <motion.ul className="we-new-tab-list" variants={newTabListMotion}>
             {visiblePanels.map((panel) => (
               <motion.li key={panel.id} variants={newTabItemMotion}>
-                <OcMenuItem description={environmentPanelDescription(panel)} label={panel.label} leadingIcon={panel.glyph} onClick={() => onOpen(panel.id)} />
+                <OcMenuItem description={environmentPanelDescription(panel, t)} label={panel.label} leadingIcon={panel.glyph} onClick={() => onOpen(panel.id)} />
               </motion.li>
             ))}
           </motion.ul>
         ) : (
-          <OcMenuMessage className="we-new-tab-empty">{panels.length ? "No surfaces match this search." : "No surfaces are available for this Worker Environment."}</OcMenuMessage>
+          <OcMenuMessage className="we-new-tab-empty">{panels.length ? t("workerEnv.runEnv.noMatch") : t("workerEnv.runEnv.noneAvailable")}</OcMenuMessage>
         )}
         {refusedFixtureSurfaceCount > 0 ? (
           <OcMenuMessage className="we-new-tab-empty">
-            {refusedFixtureSurfaceCount} Test-only {refusedFixtureSurfaceCount === 1 ? "surface was" : "surfaces were"} refused.
+            {t(refusedFixtureSurfaceCount === 1 ? "workerEnv.runEnv.refusedSurfaces_one" : "workerEnv.runEnv.refusedSurfaces_other", { count: refusedFixtureSurfaceCount })}
           </OcMenuMessage>
         ) : null}
       </div>
@@ -561,15 +576,15 @@ function EnvironmentLauncher({ panels, refusedFixtureSurfaceCount, onOpen }: {
   );
 }
 
-function environmentPanelDescription(panel: EnvironmentPanel): string {
+function environmentPanelDescription(panel: EnvironmentPanel, t: Translate): string {
   const surface = panel.surface;
-  if (!surface) return panel.kind === "overview" ? "Door, capabilities, tools, roots, and room state" : "Open";
-  if (panel.kind === "changes") return "Review project changes";
-  if (panel.kind === "terminal") return "Run commands in this environment";
-  if (panel.kind === "files") return surface.readOnly ? "Browse projected files" : "Browse and edit projected files";
-  if (panel.kind === "browser") return workerEnvironmentSurfaceIsPreview(surface) ? "Open preview" : "Open browser";
-  if (panel.kind === "desktop") return "Open desktop";
-  return "Open";
+  if (!surface) return panel.kind === "overview" ? t("workerEnv.runEnv.descOverview") : t("workerEnv.runEnv.descOpen");
+  if (panel.kind === "changes") return t("workerEnv.runEnv.descChanges");
+  if (panel.kind === "terminal") return t("workerEnv.runEnv.descTerminal");
+  if (panel.kind === "files") return surface.readOnly ? t("workerEnv.runEnv.descFilesReadOnly") : t("workerEnv.runEnv.descFilesEdit");
+  if (panel.kind === "browser") return workerEnvironmentSurfaceIsPreview(surface) ? t("workerEnv.runEnv.descPreview") : t("workerEnv.runEnv.descBrowser");
+  if (panel.kind === "desktop") return t("workerEnv.runEnv.descDesktop");
+  return t("workerEnv.runEnv.descOpen");
 }
 
 const newTabPageMotion = {
@@ -601,9 +616,10 @@ function environmentPanels(
   environment: WorkerEnvironmentProjection | null,
   accessProfile: OctopusClientAccessProfile,
   clientSurfaces: AdmittedClientSurfaceDocument[],
+  t: Translate,
 ): EnvironmentPanel[] {
-  if (!environment) return [{ id: "overview", kind: "overview", label: "Overview", glyph: "ee" }];
-  const panels: EnvironmentPanel[] = [{ id: "overview", kind: "overview", label: "Overview", glyph: "ee" }];
+  if (!environment) return [{ id: "overview", kind: "overview", label: t("workerEnv.runEnv.overviewLabel"), glyph: "ee" }];
+  const panels: EnvironmentPanel[] = [{ id: "overview", kind: "overview", label: t("workerEnv.runEnv.overviewLabel"), glyph: "ee" }];
   panels.push(...workerEnvironmentProductSurfaces(environment.surfaces)
     .filter((surface) => accessProfile === "lab" || surface.mode !== "fixture")
     .map((surface) => environmentPanelFromSurface(environment, surface)));

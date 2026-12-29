@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { animate } from "motion/react";
 import { useShouldReduceMotion } from "../../appearance";
+import { useTranslate } from "../../i18n/I18nProvider";
 import type { WorkerEnvironmentProjection, WorkerEnvironmentSurfaceProjection } from "../../data/topology";
 import { OcIconButton } from "../../design-system/components";
 import { Glyph } from "../IconGlyphs";
@@ -56,6 +57,7 @@ const SITE_TEST_PRESETS: Array<{ id: SiteTestPreset; label: string; width: numbe
 ];
 
 export function SiteTestSurface({ environment, surface }: { environment: WorkerEnvironmentProjection; surface?: WorkerEnvironmentSurfaceProjection }) {
+  const t = useTranslate();
   const [presetId, setPresetId] = useState<SiteTestPreset>("responsive");
   const [viewportWidth, setViewportWidth] = useState(390);
   const [viewportHeight, setViewportHeight] = useState(844);
@@ -196,9 +198,9 @@ export function SiteTestSurface({ environment, surface }: { environment: WorkerE
   return (
     <div className="we-site-test-shell">
       <div className="we-site-test-toolbar">
-        <label className="we-site-test-dimensions-label" htmlFor="site-test-device-preset">Dimensions:</label>
+        <label className="we-site-test-dimensions-label" htmlFor="site-test-device-preset">{t("workerEnv.runEnvironmentSiteTestSurface.dimensions")}</label>
         <select
-          aria-label="Viewport preset"
+          aria-label={t("workerEnv.runEnvironmentSiteTestSurface.viewportPreset")}
           className="we-site-test-preset"
           id="site-test-device-preset"
           onChange={(event) => {
@@ -207,11 +209,11 @@ export function SiteTestSurface({ environment, surface }: { environment: WorkerE
           }}
           value={presetId}
         >
-          {SITE_TEST_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
+          {SITE_TEST_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.id === "responsive" ? t("workerEnv.runEnvironmentSiteTestSurface.presetResponsive") : preset.label}</option>)}
         </select>
         <div className="we-site-test-dimensions">
           <input
-            aria-label="Viewport width"
+            aria-label={t("workerEnv.runEnvironmentSiteTestSurface.viewportWidth")}
             max={4096}
             min={240}
             onBlur={() => finishDimension("width")}
@@ -225,7 +227,7 @@ export function SiteTestSurface({ environment, surface }: { environment: WorkerE
           />
           <span>×</span>
           <input
-            aria-label="Viewport height"
+            aria-label={t("workerEnv.runEnvironmentSiteTestSurface.viewportHeight")}
             max={4096}
             min={160}
             onBlur={() => finishDimension("height")}
@@ -241,7 +243,7 @@ export function SiteTestSurface({ environment, surface }: { environment: WorkerE
         <OcIconButton
           buttonRef={rotateButtonRef}
           glyph="rotateDevice"
-          label="Rotate viewport"
+          label={t("workerEnv.runEnvironmentSiteTestSurface.rotateViewport")}
           onClick={(event) => {
             setViewportWidth(viewportHeight);
             setViewportHeight(viewportWidth);
@@ -271,7 +273,7 @@ export function SiteTestSurface({ environment, surface }: { environment: WorkerE
           variant="ghost"
         />
         <select
-          aria-label="Browser zoom"
+          aria-label={t("workerEnv.runEnvironmentSiteTestSurface.browserZoom")}
           className="we-site-test-zoom"
           onChange={(event) => {
             setZoomPercent(Number(event.currentTarget.value));
@@ -300,31 +302,31 @@ export function SiteTestSurface({ environment, surface }: { environment: WorkerE
               ) : (
                 <LiveSurfaceEmpty
                   detail={environment.session
-                    ? "The room has a browser session, but its preview descriptor carries no supported viewer URL."
-                    : "A live preview appears only when the Worker Environment projects an explicit preview surface descriptor."}
+                    ? t("workerEnv.runEnvironmentSiteTestSurface.viewerEndpointDetail")
+                    : t("workerEnv.runEnvironmentSiteTestSurface.noLivePreviewDetail")}
                   glyph="sites"
-                  title={environment.session ? "Viewer endpoint unavailable" : "No live site preview"}
+                  title={environment.session ? t("workerEnv.runEnvironmentSiteTestSurface.viewerEndpointUnavailable") : t("workerEnv.runEnvironmentSiteTestSurface.noLivePreview")}
                 />
               )}
             </div>
           </div>
           {presetId === "responsive" ? (
             <div className="we-site-test-resize-handles">
-              <SiteTestEdgeHandle edge="left" label="Resize device viewport from the left edge" onPointerDown={beginResize} onPointerMove={moveResize} onPointerUp={finishResize} />
-              <SiteTestEdgeHandle edge="right" label="Resize device viewport from the right edge" onPointerDown={beginResize} onPointerMove={moveResize} onPointerUp={finishResize} />
-              <SiteTestEdgeHandle edge="bottom" label="Resize device viewport from the bottom edge" onPointerDown={beginResize} onPointerMove={moveResize} onPointerUp={finishResize} />
-              <SiteTestCornerHandle edge="bottom-left" label="Resize device viewport from the bottom-left corner" onPointerDown={beginResize} onPointerMove={moveResize} onPointerUp={finishResize} />
-              <SiteTestCornerHandle edge="bottom-right" label="Resize device viewport from the bottom-right corner" onPointerDown={beginResize} onPointerMove={moveResize} onPointerUp={finishResize} />
+              <SiteTestEdgeHandle edge="left" label={t("workerEnv.runEnvironmentSiteTestSurface.resizeFromLeft")} onPointerDown={beginResize} onPointerMove={moveResize} onPointerUp={finishResize} />
+              <SiteTestEdgeHandle edge="right" label={t("workerEnv.runEnvironmentSiteTestSurface.resizeFromRight")} onPointerDown={beginResize} onPointerMove={moveResize} onPointerUp={finishResize} />
+              <SiteTestEdgeHandle edge="bottom" label={t("workerEnv.runEnvironmentSiteTestSurface.resizeFromBottom")} onPointerDown={beginResize} onPointerMove={moveResize} onPointerUp={finishResize} />
+              <SiteTestCornerHandle edge="bottom-left" label={t("workerEnv.runEnvironmentSiteTestSurface.resizeFromBottomLeft")} onPointerDown={beginResize} onPointerMove={moveResize} onPointerUp={finishResize} />
+              <SiteTestCornerHandle edge="bottom-right" label={t("workerEnv.runEnvironmentSiteTestSurface.resizeFromBottomRight")} onPointerDown={beginResize} onPointerMove={moveResize} onPointerUp={finishResize} />
             </div>
           ) : null}
           {surface?.mode === "direct" && isViewerUrl(surface.viewerUrl) && !surface.readOnly && !manualControlEnabled ? (
             <button
-              aria-label="Enable manual site preview control"
+              aria-label={t("workerEnv.runEnvironmentSiteTestSurface.enableManualControlAria")}
               className="we-browser-manual-gate"
               onClick={() => setManualControlWarningOpen(true)}
               type="button"
             >
-              <span><Glyph name="sites" size={14} />Enable manual control</span>
+              <span><Glyph name="sites" size={14} />{t("workerEnv.runEnvironmentSiteTestSurface.enableManualControl")}</span>
             </button>
           ) : null}
         </div>
@@ -337,7 +339,7 @@ export function SiteTestSurface({ environment, surface }: { environment: WorkerE
           setManualControlWarningOpen(false);
         }}
         open={manualControlWarningOpen}
-        title="Manual site preview control"
+        title={t("workerEnv.runEnvironmentSiteTestSurface.manualControlTitle")}
       />
     </div>
   );

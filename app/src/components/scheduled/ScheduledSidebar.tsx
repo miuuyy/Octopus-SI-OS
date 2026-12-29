@@ -5,6 +5,8 @@ import { OcDropdown } from "../../design-system/OcDropdown";
 import { Glyph } from "../IconGlyphs";
 import { MessageTooltip } from "../chat/MessageTooltip";
 import { OctopusNavItem, OctopusNavSection } from "../navigation/OctopusNav";
+import type { MessageKey } from "../../i18n/catalog";
+import { useTranslate } from "../../i18n/I18nProvider";
 import { describeSchedule, nextScheduledRunAtMs } from "./scheduleModel";
 import { ScheduledRunRows, ScheduledTaskRow, ShowMoreButton, scheduledRowStatus, type ScheduledRowStatus } from "./ScheduledRows";
 import type { ScheduledDelivery, ScheduledInterfaceProjection } from "./types";
@@ -12,16 +14,17 @@ import { useScheduledWorkspace } from "./ScheduledWorkspace";
 
 export { scheduledCalendarTime } from "./ScheduledRows";
 
-const STATUSES: ReadonlyArray<{ value: ScheduledRowStatus; label: string }> = [
-  { value: "active", label: "Active" },
-  { value: "paused", label: "Paused" },
-  { value: "completed", label: "Completed" },
-  { value: "invalid", label: "Needs attention" },
+const STATUSES: ReadonlyArray<{ value: ScheduledRowStatus; labelKey: MessageKey }> = [
+  { value: "active", labelKey: "scheduled.sidebar.statusActive" },
+  { value: "paused", labelKey: "scheduled.sidebar.statusPaused" },
+  { value: "completed", labelKey: "scheduled.sidebar.statusCompleted" },
+  { value: "invalid", labelKey: "scheduled.sidebar.statusNeedsAttention" },
 ];
 const STATUS_RANK: Record<ScheduledRowStatus, number> = { active: 0, paused: 1, completed: 2, invalid: 3 };
 const VISIBLE_ROWS = 5;
 
 export function ScheduledSidebar({ onNavigate, onOpenTrigger, onSelectChat }: { onNavigate?: () => void; onOpenTrigger?: () => void; onSelectChat?: (runId: string) => void }) {
+  const t = useTranslate();
   const workspace = useScheduledWorkspace();
   const searchId = useId();
   const [search, setSearch] = useState<string | null>(null);
@@ -54,7 +57,10 @@ export function ScheduledSidebar({ onNavigate, onOpenTrigger, onSelectChat }: { 
   const selectedIndex = listed.findIndex((row) => row.task.interfaceId === workspace.selectedId);
   const shown = expanded || query ? listed : listed.slice(0, Math.max(VISIBLE_ROWS, selectedIndex + 1));
   const hasMore = !expanded && !query && (shown.length < listed.length || listed.length < rows.length);
-  const heading = statuses.length === 1 && statuses[0] !== "active" ? STATUSES.find((status) => status.value === statuses[0])?.label : "Upcoming";
+  const statusHeading = statuses.length === 1 && statuses[0] !== "active"
+    ? STATUSES.find((status) => status.value === statuses[0])
+    : undefined;
+  const heading = statusHeading ? t(statusHeading.labelKey) : t("scheduled.sidebar.upcoming");
 
   function toggleStatus(status: ScheduledRowStatus) {
     const next = statuses.includes(status) ? statuses.filter((value) => value !== status) : [...statuses, status];
@@ -63,13 +69,13 @@ export function ScheduledSidebar({ onNavigate, onOpenTrigger, onSelectChat }: { 
 
   const filter = (
     <>
-      <MessageTooltip label="Filter">
-        <OcIconButton appearance="sidebar" aria-expanded={filterOpen} aria-haspopup="menu" buttonRef={filterRef} glyph="filter" label="Filter tasks" onClick={() => setFilterOpen(!filterOpen)} selected={!allStatuses} title="" />
+      <MessageTooltip label={t("scheduled.sidebar.filter")}>
+        <OcIconButton appearance="sidebar" aria-expanded={filterOpen} aria-haspopup="menu" buttonRef={filterRef} glyph="filter" label={t("scheduled.sidebar.filterTasks")} onClick={() => setFilterOpen(!filterOpen)} selected={!allStatuses} title="" />
       </MessageTooltip>
-      <OcDropdown align="start" anchorRef={filterRef} aria-label="Trigger status" onOpenChange={setFilterOpen} open={filterOpen}>
-        <OcMenuSectionLabel>Filter by</OcMenuSectionLabel>
-        {STATUSES.map(({ value, label }) => (
-          <OcMenuItem aria-checked={statuses.includes(value)} key={value} label={label} onClick={(event) => { event.preventDefault(); toggleStatus(value); }} role="menuitemcheckbox" selected={statuses.includes(value)} />
+      <OcDropdown align="start" anchorRef={filterRef} aria-label={t("scheduled.sidebar.triggerStatus")} onOpenChange={setFilterOpen} open={filterOpen}>
+        <OcMenuSectionLabel>{t("scheduled.sidebar.filterBy")}</OcMenuSectionLabel>
+        {STATUSES.map(({ value, labelKey }) => (
+          <OcMenuItem aria-checked={statuses.includes(value)} key={value} label={t(labelKey)} onClick={(event) => { event.preventDefault(); toggleStatus(value); }} role="menuitemcheckbox" selected={statuses.includes(value)} />
         ))}
       </OcDropdown>
     </>
@@ -81,11 +87,11 @@ export function ScheduledSidebar({ onNavigate, onOpenTrigger, onSelectChat }: { 
         <div className="relative z-10 flex shrink-0 flex-col px-row-x">
           <div className="@container/navigation-header ms-2 flex h-[var(--sidebar-navigation-header-height,calc(var(--spacing)*8))] items-center pe-1">
             <h2 className="m-0 min-w-0 flex-1 truncate text-[18px] leading-6 font-semibold text-default">
-              <button className="max-w-full cursor-interaction truncate border-0 bg-transparent p-0 text-start [font:inherit] text-inherit focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring" onClick={() => { workspace.selectTask(""); onNavigate?.(); onOpenTrigger?.(); }} type="button">Triggers</button>
+              <button className="max-w-full cursor-interaction truncate border-0 bg-transparent p-0 text-start [font:inherit] text-inherit focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring" onClick={() => { workspace.selectTask(""); onNavigate?.(); onOpenTrigger?.(); }} type="button">{t("scheduled.sidebar.triggers")}</button>
             </h2>
             <div className="flex shrink-0 items-center gap-1">
-              <MessageTooltip label="Search triggers">
-                <OcIconButton appearance="sidebar" aria-controls={searchId} aria-expanded={search !== null} buttonRef={searchButtonRef} glyph="search" label="Search triggers" onClick={() => setSearch(search === null ? "" : null)} selected={search !== null} title="" />
+              <MessageTooltip label={t("scheduled.sidebar.searchTriggers")}>
+                <OcIconButton appearance="sidebar" aria-controls={searchId} aria-expanded={search !== null} buttonRef={searchButtonRef} glyph="search" label={t("scheduled.sidebar.searchTriggers")} onClick={() => setSearch(search === null ? "" : null)} selected={search !== null} title="" />
               </MessageTooltip>
             </div>
           </div>
@@ -93,7 +99,7 @@ export function ScheduledSidebar({ onNavigate, onOpenTrigger, onSelectChat }: { 
             <div className="pt-1" data-codex-escape-boundary="">
               <label className="no-drag flex h-9 shrink-0 items-center gap-2 rounded-full bg-background-secondary-soft-alpha px-3 py-0 text-base leading-[18px]" htmlFor={searchId}>
                 <Glyph className="shrink-0 text-secondary" name="search" size={16} />
-                <span className="sr-only">Search triggers</span>
+                <span className="sr-only">{t("scheduled.sidebar.searchTriggers")}</span>
                 <input
                   className="min-w-0 flex-1 bg-transparent text-base leading-[18px] text-default outline-none select-text placeholder:text-tertiary [&::placeholder]:select-none"
                   id={searchId}
@@ -103,7 +109,7 @@ export function ScheduledSidebar({ onNavigate, onOpenTrigger, onSelectChat }: { 
                     event.preventDefault(); event.stopPropagation();
                     setSearch(null); searchButtonRef.current?.focus();
                   }}
-                  placeholder="Search triggers"
+                  placeholder={t("scheduled.sidebar.searchTriggers")}
                   ref={searchRef}
                   type="search"
                   value={search}
@@ -115,14 +121,14 @@ export function ScheduledSidebar({ onNavigate, onOpenTrigger, onSelectChat }: { 
             <OctopusNavItem
               disabled={Boolean(workspace.createUnavailableReason) || workspace.pending}
               glyph="plus"
-              label="New trigger"
+              label={t("scheduled.sidebar.newTrigger")}
               onClick={() => { workspace.startCreate(); onNavigate?.(); }}
             />
           </div>
         </div>
         <div className="flex flex-col gap-4 px-row-x pb-row-x">
           <OctopusNavSection title={heading} titleActions={filter} titleRowClassName="ps-2 pe-1.5">
-            <div aria-label="Triggers" className="flex flex-col gap-px" role="list">
+            <div aria-label={t("scheduled.sidebar.triggers")} className="flex flex-col gap-px" role="list">
               {shown.map(({ task }) => (
                 <TriggerListItem
                   key={task.interfaceId}
@@ -134,16 +140,16 @@ export function ScheduledSidebar({ onNavigate, onOpenTrigger, onSelectChat }: { 
                 />
               ))}
             </div>
-            {hasMore ? <div className="flex gap-1 py-1"><ShowMoreButton onClick={() => setExpanded(true)}>Show more</ShowMoreButton></div> : null}
+            {hasMore ? <div className="flex gap-1 py-1"><ShowMoreButton onClick={() => setExpanded(true)}>{t("scheduled.sidebar.showMore")}</ShowMoreButton></div> : null}
             {workspace.error ? (
               <div className="flex flex-col gap-2 p-2 text-sm text-secondary" role="alert">
-                Triggers could not be loaded
-                <OcButton className="self-start" onClick={() => void workspace.reload()} size="sm" variant="ghost">Try again</OcButton>
+                {t("scheduled.sidebar.loadError")}
+                <OcButton className="self-start" onClick={() => void workspace.reload()} size="sm" variant="ghost">{t("scheduled.sidebar.retry")}</OcButton>
               </div>
             ) : workspace.loading && !workspace.tasks.length ? <LoadingRows />
               : !shown.length ? (
                 <div className={query || !allStatuses ? "p-2 text-sm text-secondary" : "px-2 py-1 text-sm text-tertiary"} role="status">
-                  {query || !allStatuses ? "No matching triggers" : "No triggers"}
+                  {query || !allStatuses ? t("scheduled.sidebar.noMatchingTriggers") : t("scheduled.sidebar.noTriggers")}
                 </div>
               ) : null}
           </OctopusNavSection>
@@ -160,6 +166,7 @@ function TriggerListItem({ now, onNavigate, onOpenTrigger, onOpenRun, task }: {
   onOpenRun?: (delivery: ScheduledDelivery) => void;
   task: ScheduledInterfaceProjection;
 }) {
+  const t = useTranslate();
   const workspace = useScheduledWorkspace();
   const [collapsed, setCollapsed] = useState(false);
   const selected = workspace.selectedId === task.interfaceId;
@@ -170,9 +177,9 @@ function TriggerListItem({ now, onNavigate, onOpenTrigger, onOpenRun, task }: {
     <div className="flex flex-col gap-px" data-selected-scheduled-task={selected || undefined} role="listitem">
       <ScheduledTaskRow
         actions={task.eventSource ? [] : [
-          { glyph: "edit", label: "Edit", disabled: !workspace.canEdit || !task.valid || workspace.pending, onSelect: () => { workspace.startEdit(task); onOpenTrigger?.(); } },
-          ...(scheduledRowStatus(task) === "completed" ? [] : [{ glyph: paused ? "play" as const : "pause" as const, label: paused ? "Resume" : "Pause", disabled: !workspace.canEdit || !task.valid || workspace.pending, onSelect: () => workspace.toggleTask(task) }]),
-          { glyph: "trash", label: "Delete", disabled: !workspace.canEdit || workspace.pending, tone: "danger", onSelect: () => { workspace.requestDelete(task); onOpenTrigger?.(); } },
+          { glyph: "edit", label: t("scheduled.sidebar.edit"), disabled: !workspace.canEdit || !task.valid || workspace.pending, onSelect: () => { workspace.startEdit(task); onOpenTrigger?.(); } },
+          ...(scheduledRowStatus(task) === "completed" ? [] : [{ glyph: paused ? "play" as const : "pause" as const, label: paused ? t("scheduled.sidebar.resume") : t("scheduled.sidebar.pause"), disabled: !workspace.canEdit || !task.valid || workspace.pending, onSelect: () => workspace.toggleTask(task) }]),
+          { glyph: "trash", label: t("scheduled.sidebar.delete"), disabled: !workspace.canEdit || workspace.pending, tone: "danger", onSelect: () => { workspace.requestDelete(task); onOpenTrigger?.(); } },
         ]}
         canExpand={canExpand}
         expanded={expanded}
@@ -193,9 +200,10 @@ function TriggerListItem({ now, onNavigate, onOpenTrigger, onOpenRun, task }: {
 }
 
 function LoadingRows() {
+  const t = useTranslate();
   return (
     <div className="flex flex-col gap-px" role="status">
-      <span className="sr-only">Loading triggers…</span>
+      <span className="sr-only">{t("scheduled.sidebar.loadingTriggers")}</span>
       {[32, 24, 28].map((width) => (
         <div aria-hidden="true" className="flex h-[var(--height-token-row)] w-full items-center gap-3 px-2" key={width}>
           <OcSkeleton size="lg" width={width * 4} />

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { OcButton, OcDialog, OcDialogFooter, OcDialogHeader, OcEmptyState } from "../../design-system/components";
 import { OcDropdown } from "../../design-system/OcDropdown";
+import { useTranslate } from "../../i18n/I18nProvider";
 import { OctopusLoadingState } from "../OctopusLoadingLogo";
 import { formatEvidenceTime } from "./scheduleModel";
 import { ScheduledDetail } from "./ScheduledDetail";
@@ -12,6 +13,7 @@ import { useScheduledWorkspace } from "./ScheduledWorkspace";
 import type { ScheduledDelivery } from "./types";
 
 export function LiveScheduledView({ searchFocusTick, navigationInPane = false, onSelectChat }: { searchFocusTick: number; navigationInPane?: boolean; onSelectChat?: (runId: string) => void }) {
+  const t = useTranslate();
   const workspace = useScheduledWorkspace();
   const { selected, selectedId, editor, loading, error, pending, canEdit, requestSearch } = workspace;
   const [navigationOpen, setNavigationOpen] = useState(false);
@@ -24,19 +26,19 @@ export function LiveScheduledView({ searchFocusTick, navigationInPane = false, o
   }, [searchFocusTick, requestSearch, navigationInPane]);
 
   return (
-    <section aria-label="Triggers" className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-scheduled-content="">
+    <section aria-label={t("scheduled.liveView.triggers")} className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-scheduled-content="">
       {navigationInPane ? <div className="flex flex-none items-center px-3 py-2">
-        <OcButton buttonRef={navigationRef} leadingIcon="scheduled" onClick={() => setNavigationOpen(!navigationOpen)} trailingIcon="chevronDown" variant="ghost">Triggers</OcButton>
-        <OcDropdown anchorRef={navigationRef} aria-label="Triggers" className="flex h-[min(560px,calc(100vh-80px))] flex-col py-3" onOpenChange={setNavigationOpen} open={navigationOpen} role="dialog" style={{ width: 340 }} surface="opaque">
+        <OcButton buttonRef={navigationRef} leadingIcon="scheduled" onClick={() => setNavigationOpen(!navigationOpen)} trailingIcon="chevronDown" variant="ghost">{t("scheduled.liveView.triggers")}</OcButton>
+        <OcDropdown anchorRef={navigationRef} aria-label={t("scheduled.liveView.triggers")} className="flex h-[min(560px,calc(100vh-80px))] flex-col py-3" onOpenChange={setNavigationOpen} open={navigationOpen} role="dialog" style={{ width: 340 }} surface="opaque">
           <ScheduledSidebar onNavigate={() => setNavigationOpen(false)} onSelectChat={onSelectChat} />
         </OcDropdown>
       </div> : null}
       {error ? (
         <OcEmptyState
-          action={<OcButton onClick={() => void workspace.reload()} size="sm" variant="secondary">Try again</OcButton>}
+          action={<OcButton onClick={() => void workspace.reload()} size="sm" variant="secondary">{t("scheduled.liveView.tryAgain")}</OcButton>}
           detail={error}
           glyph="warning"
-          title="Triggers could not be loaded"
+          title={t("scheduled.liveView.loadError")}
           tone="danger"
         />
       ) : selected ? (
@@ -52,13 +54,13 @@ export function LiveScheduledView({ searchFocusTick, navigationInPane = false, o
           task={selected}
         />
       ) : loading ? (
-        <OctopusLoadingState className="flex min-h-0 flex-1 items-center justify-center" label="Loading triggers" />
+        <OctopusLoadingState className="flex min-h-0 flex-1 items-center justify-center" label={t("scheduled.liveView.loadingTriggers")} />
       ) : selectedId ? (
         <OcEmptyState
-          action={<OcButton onClick={() => workspace.selectTask("")} size="sm" variant="secondary">Back to triggers</OcButton>}
-          detail="This trigger may have been deleted or is no longer available in this Home."
+          action={<OcButton onClick={() => workspace.selectTask("")} size="sm" variant="secondary">{t("scheduled.liveView.backToTriggers")}</OcButton>}
+          detail={t("scheduled.liveView.triggerUnavailableDetail")}
           glyph="scheduled"
-          title="Trigger unavailable"
+          title={t("scheduled.liveView.triggerUnavailableTitle")}
         />
       ) : (
         <ScheduledLanding disabledReason={workspace.createUnavailableReason} onCreate={workspace.startCreate} templates={workspace.templates} />
@@ -77,10 +79,10 @@ export function LiveScheduledView({ searchFocusTick, navigationInPane = false, o
         />
       ) : null}
       <OcDialog ariaLabelledBy="scheduled-delete-title" busy={pending} onClose={workspace.cancelDelete} open={workspace.deleteCandidate !== null} panelClassName="max-w-md">
-        <OcDialogHeader closeDisabled={pending} description="This will permanently delete the trigger and stop future runs. Ledger evidence is kept." onClose={workspace.cancelDelete} title={`Delete ${workspace.deleteCandidate?.displayName ?? "trigger"}?`} titleId="scheduled-delete-title" />
+        <OcDialogHeader closeDisabled={pending} description={t("scheduled.liveView.deleteDialogDescription")} onClose={workspace.cancelDelete} title={t("scheduled.liveView.deleteDialogTitle", { name: workspace.deleteCandidate?.displayName ?? t("scheduled.liveView.triggerNoun") })} titleId="scheduled-delete-title" />
         <OcDialogFooter>
-          <OcButton disabled={pending} onClick={workspace.cancelDelete} variant="ghost">Cancel</OcButton>
-          <OcButton disabled={!canEdit || pending} onClick={workspace.confirmDelete} tone="danger" variant="primary">{pending ? "Deleting…" : "Delete trigger"}</OcButton>
+          <OcButton disabled={pending} onClick={workspace.cancelDelete} variant="ghost">{t("scheduled.liveView.cancel")}</OcButton>
+          <OcButton disabled={!canEdit || pending} onClick={workspace.confirmDelete} tone="danger" variant="primary">{pending ? t("scheduled.liveView.deleting") : t("scheduled.liveView.deleteTrigger")}</OcButton>
         </OcDialogFooter>
       </OcDialog>
       <UndoDialog canEdit={canEdit} delivery={workspace.undoCandidate} onCancel={workspace.cancelUndo} onConfirm={workspace.confirmUndo} pending={pending} />
@@ -89,10 +91,11 @@ export function LiveScheduledView({ searchFocusTick, navigationInPane = false, o
 }
 
 function UndoDialog({ canEdit, delivery, onCancel, onConfirm, pending }: { canEdit: boolean; delivery: ScheduledDelivery | null; onCancel: () => void; onConfirm: () => void; pending: boolean }) {
+  const t = useTranslate();
   const journal = delivery?.journal ?? null;
   return (
     <OcDialog ariaLabelledBy="scheduled-undo-title" busy={pending} onClose={onCancel} open={delivery !== null} panelClassName="max-w-md">
-      <OcDialogHeader closeDisabled={pending} description="Each recorded file returns to its exact earlier bytes. Undo stops if a file has changed since this run." onClose={onCancel} title="Undo this run's changes?" titleId="scheduled-undo-title" />
+      <OcDialogHeader closeDisabled={pending} description={t("scheduled.liveView.undoDescription")} onClose={onCancel} title={t("scheduled.liveView.undoTitle")} titleId="scheduled-undo-title" />
       {delivery && journal ? (
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-6 pb-4 text-sm" data-scheduled-journal="">
           <p className="m-0 text-token-text-secondary">{runTitle(delivery)} · {formatEvidenceTime(delivery.atMs)}</p>
@@ -101,12 +104,12 @@ function UndoDialog({ canEdit, delivery, onCancel, onConfirm, pending }: { canEd
               {journal.changes.map((change, index) => change.kind === "file" ? (
                 <li className="flex min-w-0 list-none flex-col gap-0.5" key={`${change.path}:${index}`} title={change.reason}>
                   <span className="min-w-0 break-all text-default">{change.action} · {change.path}</span>
-                  <span className="text-xs text-tertiary">{change.status === "applied" ? change.restorable ? "In place" : `In place · ${change.unrestorableReason}` : change.status === "undone" ? "Restored" : "Changed since this run"}</span>
+                  <span className="text-xs text-tertiary">{change.status === "applied" ? change.restorable ? t("scheduled.liveView.inPlace") : t("scheduled.liveView.inPlaceWithReason", { reason: change.unrestorableReason }) : change.status === "undone" ? t("scheduled.liveView.restored") : t("scheduled.liveView.changedSinceRun")}</span>
                 </li>
               ) : (
                 <li className="flex min-w-0 list-none flex-col gap-0.5" key={`other:${index}`}>
                   <span className="text-default">{change.description}</span>
-                  {change.undo ? <span className="text-xs text-tertiary">Undo: {change.undo}</span> : null}
+                  {change.undo ? <span className="text-xs text-tertiary">{t("scheduled.liveView.undoPrefix", { undo: change.undo })}</span> : null}
                 </li>
               ))}
               {journal.checks.map((check, index) => (
@@ -120,8 +123,8 @@ function UndoDialog({ canEdit, delivery, onCancel, onConfirm, pending }: { canEd
         </div>
       ) : null}
       <OcDialogFooter>
-        <OcButton disabled={pending} onClick={onCancel} variant="ghost">Cancel</OcButton>
-        <OcButton disabled={!canEdit || pending} onClick={onConfirm} variant="primary">{pending ? "Restoring…" : "Undo changes"}</OcButton>
+        <OcButton disabled={pending} onClick={onCancel} variant="ghost">{t("scheduled.liveView.cancel")}</OcButton>
+        <OcButton disabled={!canEdit || pending} onClick={onConfirm} variant="primary">{pending ? t("scheduled.liveView.restoring") : t("scheduled.liveView.undoChanges")}</OcButton>
       </OcDialogFooter>
     </OcDialog>
   );

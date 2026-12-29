@@ -11,7 +11,13 @@
     "description": "Grounding and working-role context used by Codex tasks.",
     "developer": "Octopus",
     "category": "context",
-    "icon": "book-open"
+    "icon": "book-open",
+    "localized": {
+      "zh-Hans": {
+        "name": "Codex 上下文",
+        "description": "供 Codex 任务使用的基础架构与工作角色上下文。"
+      }
+    }
   },
   "members": [
     {

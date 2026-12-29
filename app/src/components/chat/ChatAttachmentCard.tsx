@@ -7,6 +7,8 @@ import { ChatAttachmentFilePreview } from "./ChatAttachmentFilePreview";
 import { ChatAttachmentImagePreview } from "./ChatAttachmentImagePreview";
 import { attachmentPresentation, attachmentPreviewModel, imageAttachmentType, readAttachmentBytes, readAttachmentImage, type AttachmentScope } from "./attachmentPresentation";
 import type { ChatAttachment } from "./types";
+import { useTranslate } from "../../i18n/I18nProvider";
+import { statusText } from "../../statusText";
 import "./attachments.css";
 
 function attachmentIdentity(attachment: ChatAttachment, scope?: AttachmentScope) {
@@ -30,6 +32,7 @@ export function ChatAttachmentCard({ attachment, scope, onRemove, compact = fals
   onPreviousImage?: () => void;
   onNextImage?: () => void;
 }) {
+  const t = useTranslate();
   const image = imageAttachmentType(attachment.type);
   const { id, type, size } = attachment;
   const { key, file, stageId, stageHash, admitted, awaitingAdmission, artifactId, runId, interfaceId } = attachmentIdentity(attachment, scope);
@@ -117,7 +120,7 @@ export function ChatAttachmentCard({ attachment, scope, onRemove, compact = fals
       <img alt={attachment.name} draggable={false} onError={failImage} referrerPolicy="no-referrer" src={url} />
     </button> : <div aria-label={error ? "Image failed to load" : `${attachment.name}: ${awaitingAdmission ? "Preparing image" : "Loading image"}`}
       className="chat-attachment-image-placeholder composer-attachment-surface" role={error ? "img" : "status"}>
-      {error ? <span>Failed</span> : <AttachmentIcon className="chat-attachment-loading-spinner" name="spinner" size={onRemove ? 24 : 16} />}
+      {error ? <span>{statusText("failed", t)}</span> : <AttachmentIcon className="chat-attachment-loading-spinner" name="spinner" size={onRemove ? 24 : 16} />}
     </div> : <button aria-busy={opening || undefined} aria-label={attachment.name} className="chat-attachment-file-button composer-attachment-surface"
       data-composer-attachment-pill={onRemove ? undefined : "true"} onClick={canReadFile ? () => { void openFile(); } : undefined} tabIndex={canReadFile ? undefined : -1} type="button">
       <span className="chat-attachment-file-icon"><AttachmentIcon name={presentation.icon} size={onRemove ? 24 : 14} /></span>

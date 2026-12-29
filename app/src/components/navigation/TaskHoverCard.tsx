@@ -11,6 +11,7 @@ import { AgentPresetLogo } from "../agent/AgentPresetLogo";
 import { ProjectLogo } from "../project/ProjectLogo";
 import { taskEnvironmentContext } from "../worker-environment/taskEnvironmentSummaryModel";
 import { workerEnvironmentPanelKind } from "../worker-environment/surfaceRegistry";
+import { useTranslate } from "../../i18n/I18nProvider";
 import "./taskHoverCard.css";
 
 export type TaskHoverCardDetails = {
@@ -80,6 +81,7 @@ export function TaskHoverCard({ children, details, disabled = false, title, age 
   title: string;
   age?: string;
 }) {
+  const t = useTranslate();
   const id = useId();
   const triggerRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -266,7 +268,7 @@ export function TaskHoverCard({ children, details, disabled = false, title, age 
           <span>{details.agent.name}</span>
         </div> : null}
         {!environment || environment.failed || environment.data?.folders.length === 0 ? <div className="task-hover-card-notice">
-          {environment?.failed ? "Environment details unavailable" : environment?.data ? "No workspace attached to this task" : <OcLoadingText label="Loading environment…" />}
+          {environment?.failed ? "Environment details unavailable" : environment?.data ? "No workspace attached to this task" : <OcLoadingText label={t("navigation.taskHoverCard.loadingEnvironment")} />}
         </div> : null}
       </div>, document.body,
     ) : null}

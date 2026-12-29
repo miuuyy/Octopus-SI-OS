@@ -11,7 +11,13 @@
     "description": "A JSON-configured sensor template: polls HTTP endpoints or local files, or listens for local/tunnelled HTTP webhooks, waking bound tasks on change, match, push, or failure.",
     "developer": "Octopus",
     "category": "connector",
-    "icon": "scheduled"
+    "icon": "scheduled",
+    "localized": {
+      "zh-Hans": {
+        "name": "世界观察",
+        "description": "提供一个用 JSON 配置的只读传感器模板，用来观察 HTTP 端点和本地文件。"
+      }
+    }
   },
   "members": [
     {

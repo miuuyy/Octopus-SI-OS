@@ -4,6 +4,7 @@ import type { HandPose } from "../../airHandEngine";
 import { useGestureFocusView, type GestureFocusActivity } from "../../gestureFocus";
 import { attachGesturePreview, useGestureRecognitionCoarseState, type GestureRecognitionPhase } from "../../gestureRecognition";
 import { airHandGestures, subscribeAirHandGestures, type AirHandGestureId, type GestureCommandId } from "../../gestureShortcuts";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import "./gesturePreview.css";
 
 const RECOGNIZED_GESTURE_MS = 2_200;
@@ -23,6 +24,7 @@ export function GestureLiveStatus({ cameraLive, idleNote, mappings }: {
   idleNote: string;
   mappings: Readonly<Record<AirHandGestureId, GestureCommandId>>;
 }) {
+  const t = useTranslate();
   const recognition = useGestureRecognitionCoarseState();
   const focus = useGestureFocusView();
   const [command, setCommand] = useState<{ gesture: AirHandGestureId; at: number } | null>(null);
@@ -38,41 +40,41 @@ export function GestureLiveStatus({ cameraLive, idleNote, mappings }: {
     );
     return () => window.clearTimeout(timer);
   }, [latestAt]);
-  const activity = recentActivity(command, focus.last, mappings, now);
+  const activity = recentActivity(command, focus.last, mappings, now, t);
   const hands = [...recognition.hands].sort((left, right) => (left.side === right.side ? 0 : left.side === "left" ? -1 : 1));
-  const summary = hands.map((hand) => `${hand.side === "left" ? "Left" : "Right"} · ${poseLabel(hand.pose)}`).join("  ·  ");
+  const summary = hands.map((hand) => `${hand.side === "left" ? t("settings.gestures.left") : t("settings.gestures.right")} · ${poseLabel(hand.pose, t)}`).join("  ·  ");
   return (
     <>
       <div className={`gesture-preview-badge${activity ? " is-recognized" : ""}`}>
-        {cameraLive ? summary || "Show one or both hands" : idleNote}
+        {cameraLive ? summary || t("settings.gestures.showHands") : idleNote}
       </div>
       {cameraLive && (activity || focus.target) ? (
         <div className="gesture-preview-activity" role="status">
           {activity ? <span className="gesture-preview-activity__event">{activity}</span> : null}
-          {focus.target ? <span className="gesture-preview-activity__focus">Focus · {focus.target}</span> : null}
+          {focus.target ? <span className="gesture-preview-activity__focus">{t("settings.gestures.focusTarget", { target: focus.target })}</span> : null}
         </div>
       ) : null}
     </>
   );
 }
 
-export function gestureCommandActivity(gesture: AirHandGestureId, mapped: GestureCommandId): string {
-  return `${gestureLabel(gesture)} → ${mapped === "none" ? "No action" : commandLabel(mapped)}`;
+export function gestureCommandActivity(gesture: AirHandGestureId, mapped: GestureCommandId, t: Translate): string {
+  return `${gestureLabel(gesture, t)} → ${mapped === "none" ? t("settings.gestures.noAction") : commandLabel(mapped, t)}`;
 }
 
-export function gesturePreviewNote(enabled: boolean, granted: boolean, phase: GestureRecognitionPhase): string {
-  if (!enabled) return "Enable gesture control";
-  if (!granted) return "Allow camera access";
-  return gestureRecognitionLabel(phase);
+export function gesturePreviewNote(enabled: boolean, granted: boolean, phase: GestureRecognitionPhase, t: Translate): string {
+  if (!enabled) return t("settings.gestures.enableSwitch");
+  if (!granted) return t("settings.gestures.allowCameraAccess");
+  return gestureRecognitionLabel(phase, t);
 }
 
-export function gestureRecognitionLabel(phase: GestureRecognitionPhase): string {
-  if (phase === "requesting") return "Requesting camera";
-  if (phase === "loading") return "Loading recognition";
-  if (phase === "running") return "Camera active";
-  if (phase === "denied") return "Permission denied";
-  if (phase === "error") return "Unavailable";
-  return "Off";
+export function gestureRecognitionLabel(phase: GestureRecognitionPhase, t: Translate): string {
+  if (phase === "requesting") return t("settings.gestures.requestingCamera");
+  if (phase === "loading") return t("settings.gestures.loadingRecognition");
+  if (phase === "running") return t("settings.gestures.cameraActive");
+  if (phase === "denied") return t("settings.gestures.permissionDenied");
+  if (phase === "error") return t("settings.gestures.unavailable");
+  return t("settings.gestures.off");
 }
 
 function recentActivity(
@@ -80,28 +82,31 @@ function recentActivity(
   focus: GestureFocusActivity | null,
   mappings: Readonly<Record<AirHandGestureId, GestureCommandId>>,
   now: number,
+  t: Translate,
 ): string {
   if (command && command.at >= (focus?.at ?? 0)) {
     if (now - command.at >= RECOGNIZED_GESTURE_MS) return "";
-    return `${gestureCommandActivity(command.gesture, mappings[command.gesture])} · runs when Settings is closed`;
+    return t("settings.gestures.runsWhenClosed", { event: gestureCommandActivity(command.gesture, mappings[command.gesture], t) });
   }
   if (!focus || now - focus.at >= RECOGNIZED_GESTURE_MS) return "";
   return `${focus.gesture} → ${focus.outcome}`;
 }
 
-function gestureLabel(gesture: AirHandGestureId): string {
-  return airHandGestures.find((candidate) => candidate.id === gesture)?.label ?? gesture;
+function gestureLabel(gesture: AirHandGestureId, t: Translate): string {
+  const match = airHandGestures.find((candidate) => candidate.id === gesture);
+  return match ? t(match.labelKey) : gesture;
 }
 
-function commandLabel(command: ClientCommandId): string {
-  return clientCommands.find((candidate) => candidate.id === command)?.label ?? command;
+function commandLabel(command: ClientCommandId, t: Translate): string {
+  const match = clientCommands.find((candidate) => candidate.id === command);
+  return match ? t(match.labelKey) : command;
 }
 
-function poseLabel(pose: HandPose): string {
-  if (pose === "point") return "Point";
-  if (pose === "pinch") return "Pinch";
-  if (pose === "open") return "Open hand";
-  if (pose === "two") return "Two fingers";
-  if (pose === "fist") return "Fist";
-  return "Hand";
+function poseLabel(pose: HandPose, t: Translate): string {
+  if (pose === "point") return t("settings.gestures.posePoint");
+  if (pose === "pinch") return t("settings.gestures.posePinch");
+  if (pose === "open") return t("settings.gestures.poseOpen");
+  if (pose === "two") return t("settings.gestures.poseTwo");
+  if (pose === "fist") return t("settings.gestures.poseFist");
+  return t("settings.gestures.poseHand");
 }

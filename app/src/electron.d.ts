@@ -11,6 +11,7 @@ import type {
   ClientExtensionStoreSnapshot,
 } from "./extensions/types";
 import type { OctopusClientProjectionReadRequest } from "./generated/projectionReadContract";
+import type { InterfaceLanguage, ResolvedLocale } from "./i18n/catalog";
 import type {
   ClientWindowBootstrap,
   ClientWindowOpenOutcome,
@@ -89,6 +90,7 @@ declare global {
       cancelClientContextMenu(request: { requestId: string }): Promise<{ cancelled: boolean }>;
       windowZoomFactor(): number;
       appInfo(): Promise<OctopusAppInfo>;
+      setInterfaceLanguage?(language: InterfaceLanguage): Promise<{ language: InterfaceLanguage; locale: ResolvedLocale }>;
       updateState?(): Promise<OctopusAppUpdateState>;
       checkForUpdates?(): Promise<OctopusAppUpdateState>;
       startAppUpdate?(): Promise<OctopusAppUpdateState | { installing: true; version: string; archivedHomePath: string | null }>;

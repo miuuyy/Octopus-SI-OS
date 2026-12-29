@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Glyph } from "../IconGlyphs";
 import { ShellTooltip } from "../shell/ShellTooltip";
+import { useTranslate } from "../../i18n/I18nProvider";
 import type {
   AssistantCodeCommentDirective,
   AssistantInlineVisualizationDirective,
@@ -18,6 +19,7 @@ type Props = {
 const MAX_VISUALIZATION_BYTES = 2 * 1024 * 1024;
 
 export function AssistantDirectiveSurfaces({ codeComments, inlineVisualizations, onOpenReview, onOpenVisualization, resolveVisualization }: Props) {
+  const t = useTranslate();
   if (!codeComments.length && !inlineVisualizations.length) return null;
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-2">
@@ -28,7 +30,7 @@ export function AssistantDirectiveSurfaces({ codeComments, inlineVisualizations,
           type="button"
         >
           <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-token-list-hover-background text-token-description-foreground"><Glyph name="changes" size={14} /></span>
-          <span className="min-w-0 flex-1"><strong className="block font-medium">Code review</strong><span className="block truncate text-xs text-token-description-foreground">{codeComments.length} inline {codeComments.length === 1 ? "comment" : "comments"}</span></span>
+          <span className="min-w-0 flex-1"><strong className="block font-medium">{t("chat.assistantDirective.codeReview")}</strong><span className="block truncate text-xs text-token-description-foreground">{t(codeComments.length === 1 ? "chat.assistantDirective.inlineComments_one" : "chat.assistantDirective.inlineComments_other", { count: codeComments.length })}</span></span>
           <Glyph className="shrink-0 text-token-description-foreground" name="openExternal" size={13} />
         </button>
       ) : null}
@@ -45,6 +47,7 @@ export function AssistantDirectiveSurfaces({ codeComments, inlineVisualizations,
 }
 
 function InlineVisualization({ onOpen, path, target }: { onOpen: () => void; path: string; target: AssistantVisualizationTarget | null }) {
+  const t = useTranslate();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const channelId = useId();
   const [height, setHeight] = useState(240);
@@ -56,14 +59,14 @@ function InlineVisualization({ onOpen, path, target }: { onOpen: () => void; pat
     if (!target) {
       setSource("");
       setState("error");
-      setError("This task has no Files surface that can resolve the visualization.");
+      setError(t("chat.assistantDirective.noFilesSurface"));
       return;
     }
     const transport = window.octopusTransport;
     if (!transport?.readWorkerEnvironmentFile) {
       setSource("");
       setState("error");
-      setError("Interactive visualizations require the desktop Worker Environment file surface.");
+      setError(t("chat.assistantDirective.desktopRequired"));
       return;
     }
     let cancelled = false;
@@ -110,13 +113,13 @@ function InlineVisualization({ onOpen, path, target }: { onOpen: () => void; pat
     <section className="overflow-hidden rounded-xl border border-token-border bg-token-foreground/[0.025]">
       <header className="flex min-h-10 items-center gap-2 border-b border-token-border px-3 py-2">
         <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-token-list-hover-background text-token-description-foreground"><Glyph name="insights" size={14} /></span>
-        <span className="min-w-0 flex-1"><strong className="block truncate text-sm font-medium">{label || "Interactive visualization"}</strong><span className="block truncate text-xs text-token-description-foreground">Interactive visualization</span></span>
-        <ShellTooltip label="Open in Files"><button aria-label={`Open ${path} in Files`} className="flex size-7 cursor-interaction items-center justify-center rounded-lg text-token-description-foreground outline-none hover:bg-token-list-hover-background hover:text-token-foreground focus-visible:ring-1 focus-visible:ring-token-focus-border" onClick={onOpen} type="button"><Glyph name="openExternal" size={13} /></button></ShellTooltip>
+        <span className="min-w-0 flex-1"><strong className="block truncate text-sm font-medium">{label || t("chat.assistantDirective.interactiveVisualization")}</strong><span className="block truncate text-xs text-token-description-foreground">{t("chat.assistantDirective.interactiveVisualization")}</span></span>
+        <ShellTooltip label={t("chat.assistantDirective.openInFiles")}><button aria-label={t("chat.assistantDirective.openPathInFiles", { path })} className="flex size-7 cursor-interaction items-center justify-center rounded-lg text-token-description-foreground outline-none hover:bg-token-list-hover-background hover:text-token-foreground focus-visible:ring-1 focus-visible:ring-token-focus-border" onClick={onOpen} type="button"><Glyph name="openExternal" size={13} /></button></ShellTooltip>
       </header>
       {state === "loading" ? (
-        <div className="flex h-60 items-center justify-center gap-2 text-sm text-token-description-foreground"><Glyph className="is-spinning" name="refresh" size={14} />Loading visualization…</div>
+        <div className="flex h-60 items-center justify-center gap-2 text-sm text-token-description-foreground"><Glyph className="is-spinning" name="refresh" size={14} />{t("chat.assistantDirective.loadingVisualization")}</div>
       ) : state === "error" ? (
-        <div className="flex min-h-32 flex-col items-center justify-center gap-2 px-4 py-6 text-center"><Glyph className="text-token-description-foreground" name="warning" size={18} /><strong className="text-sm font-medium">Visualization unavailable</strong><span className="max-w-lg text-xs text-token-description-foreground">{error}</span></div>
+        <div className="flex min-h-32 flex-col items-center justify-center gap-2 px-4 py-6 text-center"><Glyph className="text-token-description-foreground" name="warning" size={18} /><strong className="text-sm font-medium">{t("chat.assistantDirective.visualizationUnavailable")}</strong><span className="max-w-lg text-xs text-token-description-foreground">{error}</span></div>
       ) : (
         <iframe
           className="block w-full border-0 bg-transparent"
@@ -125,7 +128,7 @@ function InlineVisualization({ onOpen, path, target }: { onOpen: () => void; pat
           sandbox="allow-scripts"
           srcDoc={documentSource}
           style={{ height }}
-          title={`Interactive visualization: ${label}`}
+          title={t("chat.assistantDirective.visualizationTitle", { name: label })}
         />
       )}
     </section>

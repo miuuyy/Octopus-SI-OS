@@ -11,7 +11,13 @@
     "description": "Private process rooms with their own workspace, terminals and long-running commands.",
     "developer": "Octopus",
     "category": "worker_environment",
-    "icon": "terminal"
+    "icon": "terminal",
+    "localized": {
+      "zh-Hans": {
+        "name": "进程会话",
+        "description": "拥有各自工作区、终端和长时间运行命令的私有进程空间。"
+      }
+    }
   },
   "members": [
     {

@@ -3,6 +3,7 @@ import { useIsPresent } from "motion/react";
 import { OcButton } from "../../design-system/components";
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { DEFAULT_PROJECT_COLOR, PROJECT_COLOR_OPTIONS, projectColor, projectColorKey } from "../../design-system/projectColors";
+import { useTranslate } from "../../i18n/I18nProvider";
 import "./projectAppearancePicker.css";
 
 type ProjectAppearancePickerProps = {
@@ -17,6 +18,7 @@ type ProjectAppearancePickerProps = {
 };
 
 export function ProjectAppearancePicker({ projectName, selectedColor, selectedIcon, trigger, iconOptions, disabled = false, onColorChange, onIconChange }: ProjectAppearancePickerProps) {
+  const t = useTranslate();
   const [open, setOpen] = useState(false);
   const present = useIsPresent();
   const anchorRef = useRef<HTMLButtonElement>(null);
@@ -30,7 +32,7 @@ export function ProjectAppearancePicker({ projectName, selectedColor, selectedIc
   return (
     <>
       <button
-        aria-label={`Change icon and color for ${projectName}`}
+        aria-label={t("navigation.projectAppearancePicker.changeAppearance", { name: projectName })}
         className="project-appearance-trigger no-drag cursor-interaction"
         disabled={disabled || !present}
         onClick={(event) => {
@@ -45,7 +47,7 @@ export function ProjectAppearancePicker({ projectName, selectedColor, selectedIc
       <OcDropdown
         anchorRef={anchorRef}
         align="center"
-        aria-label="Project appearance"
+        aria-label={t("navigation.projectAppearancePicker.appearance")}
         className="project-appearance-picker"
         id={id}
         onClick={(event) => event.stopPropagation()}
@@ -80,10 +82,10 @@ export function ProjectAppearancePicker({ projectName, selectedColor, selectedIc
         sideOffset={6}
         surface="opaque"
       >
-        <div aria-label="Project color" className="project-appearance-picker__colors" role="group">
+        <div aria-label={t("navigation.projectAppearancePicker.color")} className="project-appearance-picker__colors" role="group">
           {PROJECT_COLOR_OPTIONS.map((option) => (
             <button
-              aria-label={option === DEFAULT_PROJECT_COLOR ? "Use default color" : `Use ${option}`}
+              aria-label={option === DEFAULT_PROJECT_COLOR ? t("navigation.projectAppearancePicker.defaultColor") : t("navigation.projectAppearancePicker.useColor", { option })}
               aria-pressed={colorKey === option}
               className="project-appearance-picker__color cursor-interaction"
               disabled={disabled}
@@ -98,7 +100,7 @@ export function ProjectAppearancePicker({ projectName, selectedColor, selectedIc
           ))}
         </div>
         <div className="project-appearance-picker__divider" />
-        <div aria-label="Project icon" className="project-appearance-picker__icons" role="group" style={{ color: projectColor(selectedColor) }}>
+        <div aria-label={t("navigation.projectAppearancePicker.icon")} className="project-appearance-picker__icons" role="group" style={{ color: projectColor(selectedColor) }}>
           {iconOptions.map((option) => (
             <button
               aria-label={option.label}
@@ -114,7 +116,7 @@ export function ProjectAppearancePicker({ projectName, selectedColor, selectedIc
           ))}
         </div>
         <div className="project-appearance-picker__footer">
-          <OcButton onClick={() => setOpen(false)} variant="secondary">Done</OcButton>
+          <OcButton onClick={() => setOpen(false)} variant="secondary">{t("common.done")}</OcButton>
         </div>
       </OcDropdown>
     </>

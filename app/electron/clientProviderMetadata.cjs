@@ -3,6 +3,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { createPrivateDirectory } = require("./windowsStorage.cjs");
 const { modelServiceTiers, validateModelServiceTier } = require("./providerModelTiers.cjs");
+const { localizePackCatalog } = require("./localPackageLocalization.cjs");
 const {
   readInterfaceEnvironmentDeclarations,
   readInterfacePrivateEnvironmentDocument,
@@ -223,7 +224,7 @@ function createClientProviderMetadata({ registryRoot, sourceRegistryRoot, octopu
   }
   return {
     catalog,
-    async setupCatalog(localPackages) {
+    async setupCatalog(localPackages, options = {}) {
       const activeRoot = registryRoot();
       const sourceRoot = sourceRegistryRoot();
       async function discoverPackProvider(pack, providerId, providerEntry) {
@@ -264,7 +265,8 @@ function createClientProviderMetadata({ registryRoot, sourceRegistryRoot, octopu
       if (registryRoot() !== activeRoot || sourceRegistryRoot() !== sourceRoot) {
         throw new Error("Setup provider catalogue scope changed during discovery.");
       }
-      return { ...localPackages, packs };
+      const locale = typeof options?.locale === "string" ? options.locale : "";
+      return { ...localPackages, packs: locale ? packs.map((pack) => localizePackCatalog(pack, locale)) : packs };
     },
     setupOwner: {
       probe: (plan, options) => (plan?.provider?.required_state === "credential_configured"

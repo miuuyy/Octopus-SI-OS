@@ -50,6 +50,9 @@ import { chatProductError } from "../chat/chatProductError";
 import { OctopusLoadingState } from "../OctopusLoadingLogo";
 import "../chat/chat.css";
 import "./voice.css";
+import { useTranslate } from "../../i18n/I18nProvider";
+import { errorText } from "../../errorText";
+import type { Translate } from "../../i18n/I18nProvider";
 
 
 type Props = {
@@ -106,11 +109,13 @@ const LAB_INSIGHTS: InsightsWidget = {
   series: [2.1, 2.4, 3.6, 3.1, 4.2, 3.8, 5.1, 6.4],
 };
 export function VoiceView({ accessProfile, activity, builtinWidgetSources, commandsActive = true, homeRunId, installedWidgetIds, installedWidgetsReady, onManageApplications, onViewModeChange, onWidgetsOpenChange, session, surfaces, topology, welcomePhase = null, widgetsOpen, workspace, viewMode }: Props) {
+  const t = useTranslate();
+
   const storageKeys = voiceStorageKeys(accessProfile);
-  const [hiddenSurfaceIds, setHiddenSurfaceIds] = useState(() => readStoredStringSet(storageKeys.hiddenSurfaces));
+  const [hiddenSurfaceIds, setHiddenSurfaceIds] = useState(() => readStoredStringSet(storageKeys.hiddenSurfaces, t));
   useEffect(() => {
     const refresh = (event: StorageEvent) => {
-      if (event.key === storageKeys.hiddenSurfaces || event.key === null) setHiddenSurfaceIds(readStoredStringSet(storageKeys.hiddenSurfaces));
+      if (event.key === storageKeys.hiddenSurfaces || event.key === null) setHiddenSurfaceIds(readStoredStringSet(storageKeys.hiddenSurfaces, t));
     };
     window.addEventListener("storage", refresh);
     return () => window.removeEventListener("storage", refresh);
@@ -231,23 +236,23 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
   const { octopuses: oceanScene, voiceOrb } = useAppearance();
   const replyHidden = callActive || callSceneReady;
   const voiceStartDisabledReason = !homeRunId
-    ? "Home is not available yet."
+    ? t("home.voice.homeUnavailable")
     : !providerId
-      ? "No voice interface is available for Home."
+      ? t("home.voice.noVoiceInterface")
       : "";
   const projectName = useMemo(() => {
     if (accessProfile === "lab") {
       return readClientChatProjects(accessProfile)
-        .find((project) => project.chatRunIds.includes(boundRunId))?.name || "No project";
+        .find((project) => project.chatRunIds.includes(boundRunId))?.name || t("home.widget.noProject");
     }
     const boundRun = workspace.runs.find((run) => run.runId === boundRunId);
-    if (!boundRun || !target.environment || target.environment.id === boundRun.osRootEeId) return "No project";
+    if (!boundRun || !target.environment || target.environment.id === boundRun.osRootEeId) return t("home.widget.noProject");
     return target.environment.name || target.environment.id;
   }, [accessProfile, boundRunId, target.environment, workspace.runs]);
-  const contextItems = useMemo(() => projectContext(target, projectName), [projectName, target]);
-  const toolItems = useMemo(() => projectTools(target), [target]);
-  const goalItems = useMemo(() => projectGoals(target), [target]);
-  const memoryItems = useMemo(() => projectMemory(target), [target]);
+  const contextItems = useMemo(() => projectContext(target, projectName, t), [projectName, target, t]);
+  const toolItems = useMemo(() => projectTools(target, t), [target, t]);
+  const goalItems = useMemo(() => projectGoals(target, t), [target, t]);
+  const memoryItems = useMemo(() => projectMemory(target, t), [target, t]);
   const taskProgress = useMemo(
     () => accessProfile === "lab"
       ? LAB_TASK_PROGRESS
@@ -255,12 +260,14 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
     [accessProfile, boundRunId, target, topology, workspace.runs],
   );
   const upcomingScheduled = useMemo(
-    () => projectUpcomingScheduled(workspace.runs),
+    () => projectUpcomingScheduled(workspace.runs, t),
     [workspace.runs],
   );
   const insights = useMemo(
-    () => accessProfile === "lab" ? LAB_INSIGHTS : projectInsights(activity),
-    [accessProfile, activity],
+    () => accessProfile === "lab"
+      ? { ...LAB_INSIGHTS, label: t("home.widget.leadsThisMonth"), changeDetail: t("home.widget.vsLastMonth") }
+      : projectInsights(activity, t),
+    [accessProfile, activity, t],
   );
   const installedWidgetIdSet = useMemo(() => new Set(installedWidgetIds), [installedWidgetIds]);
   const builtInSurfaces = useMemo(() => buildVoiceWidgetDocuments({
@@ -271,7 +278,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
     scheduled: upcomingScheduled,
     taskProgress,
     tools: toolItems,
-  }).filter((surface) => installedWidgetIdSet.has(surface.document.id)).map((surface) => ({
+  }, t).filter((surface) => installedWidgetIdSet.has(surface.document.id)).map((surface) => ({
     ...surface,
     sourceExtensionId: surface.document.id,
     hostSources: builtinWidgetSources[surface.document.id] ?? [],
@@ -468,7 +475,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
     onWidgetsOpenChange?.(next);
   }
 
-  const status = homeEnvironmentStatus(target, homeProjectionLoading);
+  const status = homeEnvironmentStatus(target, homeProjectionLoading, t);
   const orbActivity = accessProfile === "lab"
     ? { source: "preview" as const }
     : {
@@ -481,7 +488,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
   if (!callActive && homeProjectionLoading) {
     return (
       <section className="voice-view is-loading">
-        <OctopusLoadingState className="surface-content-loading-state" label="Opening Home" />
+        <OctopusLoadingState className="surface-content-loading-state" label={t("home.opening")} />
       </section>
     );
   }
@@ -501,10 +508,10 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
         {topology.readError ? (
           <button className="voice-session-status is-error" type="button" title={topology.readError}
             disabled={topology.loading} onClick={topology.refresh}>
-            {topology.loading ? <OcLoadingText label="Loading environment" /> : "Couldn’t load environment · Retry"}
+            {topology.loading ? <OcLoadingText label={t("home.loadingEnvironment")} /> : "Couldn’t load environment · Retry"}
           </button>
         ) : !target.run && topology.loading ? (
-          <div className="voice-session-status is-pending"><OcLoadingText label="Loading environment" /></div>
+          <div className="voice-session-status is-pending"><OcLoadingText label={t("home.loadingEnvironment")} /></div>
         ) : status.label ? (
           <div className={`voice-session-status is-${status.tone}`}>
             <span>{status.label}</span>
@@ -569,7 +576,7 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
         {session.pendingAudioArtifact ? (
           <motion.aside
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            aria-label="Incoming audio artifact"
+            aria-label={t("home.incomingAudio")}
             className="voice-incoming-audio"
             exit={{ opacity: 0, y: 5, scale: 0.985 }}
             initial={{ opacity: 0, y: 5, scale: 0.985 }}
@@ -578,11 +585,11 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
           >
             <span className="voice-incoming-audio__icon"><Glyph name="volume" size={16} /></span>
             <span className="voice-incoming-audio__copy">
-              <strong>Play incoming audio?</strong>
-              <small>{session.pendingAudioArtifact.mimeType} · {formatVoiceBytes(session.pendingAudioArtifact.size)}</small>
+              <strong>{t("home.playIncoming")}</strong>
+              <small>{session.pendingAudioArtifact.mimeType} · {formatVoiceBytes(session.pendingAudioArtifact.size, t)}</small>
             </span>
-            <button onClick={() => session.respondToPendingAudioArtifact(false)} type="button">Skip</button>
-            <button className="is-primary" onClick={() => session.respondToPendingAudioArtifact(true)} type="button">Play</button>
+            <button onClick={() => session.respondToPendingAudioArtifact(false)} type="button">{t("home.skip")}</button>
+            <button className="is-primary" onClick={() => session.respondToPendingAudioArtifact(true)} type="button">{t("home.play")}</button>
           </motion.aside>
         ) : null}
       </AnimatePresence>
@@ -617,19 +624,20 @@ export function VoiceView({ accessProfile, activity, builtinWidgetSources, comma
   );
 }
 
-function formatVoiceBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "Unknown size";
+function formatVoiceBytes(bytes: number, t: Translate): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return t("home.voice.unknownSize");
   if (bytes < 1_024) return `${Math.round(bytes)} B`;
   if (bytes < 1_048_576) return `${(bytes / 1_024).toFixed(bytes < 10_240 ? 1 : 0)} KB`;
   return `${(bytes / 1_048_576).toFixed(bytes < 10_485_760 ? 1 : 0)} MB`;
 }
 
 function HomeResponseFailure({ failure }: { failure: ChatRenderMessage }) {
-  const known = providerFailureCopy(failure.eventData ?? {});
+  const t = useTranslate();
+  const known = providerFailureCopy(failure.eventData ?? {}, t);
   return (
     <div className="home-response-failure" data-ocean-obstacle="" data-voice-placement-obstacle="" role="alert">
-      <strong>{known?.title ?? "Home could not finish this reply"}</strong>
-      <p>{known?.advice ?? (failure.text || failure.label || "Review the failed turn in Home history.")}</p>
+      <strong>{known?.title ?? t("home.replyFailed")}</strong>
+      <p>{known?.advice ?? (errorText(failure.text || failure.label || "", t) || t("home.reviewFailedTurn"))}</p>
     </div>
   );
 }
@@ -639,6 +647,8 @@ function VoiceSessionTitle({ editable, onChange, title }: {
   onChange: (title: string) => void;
   title: string;
 }) {
+  const t = useTranslate();
+
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -672,7 +682,7 @@ function VoiceSessionTitle({ editable, onChange, title }: {
         }}
       >
         <input
-          aria-label="Home title"
+          aria-label={t("home.titleAria")}
           maxLength={96}
           onBlur={commit}
           onChange={(event) => setDraft(event.target.value)}
@@ -696,8 +706,8 @@ function VoiceSessionTitle({ editable, onChange, title }: {
       transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
     >
       {editable ? (
-        <ShellTooltip label="Rename Home">
-          <button aria-label="Rename Home" onClick={() => setEditing(true)} type="button">
+        <ShellTooltip label={t("home.rename")}>
+          <button aria-label={t("home.rename")} onClick={() => setEditing(true)} type="button">
             <span>{title}</span>
             <Glyph className="icon-xs" name="edit" size={16} />
           </button>
@@ -731,6 +741,8 @@ function HomeResponseStage({ operatorRequests, onOperatorRequestResponse, replyH
   failure: ChatRenderMessage | null;
   turnKey: string;
 }) {
+  const t = useTranslate();
+
   const stageRef = useRef<HTMLElement>(null);
   const composerFooterRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -793,7 +805,7 @@ function HomeResponseStage({ operatorRequests, onOperatorRequestResponse, replyH
     <motion.section
       animate={{ opacity: 1 }}
       aria-busy={!blockingReason && (working || submitting)}
-      aria-label="Home latest response viewport"
+      aria-label={t("home.responseViewport")}
       className={`home-response-stage${working ? " is-generating is-transient" : ""}${hasResponse ? " has-response" : " is-empty"}${compact ? " is-compact" : " is-expanded"}${scrolled ? " is-scrolled" : ""}${dragOver ? " is-drag-over" : ""}${replyHidden ? " is-call" : ""}`}
       initial={{ opacity: 0 }}
       onDragLeave={dropEnabled ? onDragLeave : undefined}
@@ -804,13 +816,13 @@ function HomeResponseStage({ operatorRequests, onOperatorRequestResponse, replyH
     >
       <span aria-live="polite" className="sr-only">
         {submitting
-          ? "Sending to Octopus."
+          ? t("home.sending")
           : turnFailed
-            ? "The latest Home turn failed. Review the error banner."
+            ? t("home.turnFailed")
             : working
               ? ""
               : finalVisible
-                ? "Octopus replied."
+                ? t("home.replied")
                 : ""}
       </span>
       <motion.div
@@ -844,8 +856,10 @@ function HomeResponseStage({ operatorRequests, onOperatorRequestResponse, replyH
                 {datedResponse ? (
                   <header className="home-response-stage__header">
                     <time dateTime={datedResponse.toISOString()}>
-                      {formatResponseDay(datedResponse)}
-                      {" at "}{datedResponse.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                      {t("home.dateAt", {
+                        day: formatResponseDay(datedResponse, t),
+                        time: datedResponse.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+                      })}
                     </time>
                   </header>
                 ) : null}
@@ -864,8 +878,8 @@ function HomeResponseStage({ operatorRequests, onOperatorRequestResponse, replyH
               </article>
             ) : quiet || loading ? null : (
               <div className="home-response-empty" data-ocean-obstacle="" data-voice-placement-obstacle="" key="empty">
-                <h2>{homeInterfaceReady ? "What would you like to do?" : "Home is not available yet"}</h2>
-                <p>{homeInterfaceReady ? "Talk to Home or send a message." : "The Home connection has not been projected."}</p>
+                <h2>{homeInterfaceReady ? t("home.emptyTitle") : t("home.unavailableTitle")}</h2>
+                <p>{homeInterfaceReady ? t("home.emptyDetail") : t("home.unavailableDetail")}</p>
               </div>
             )}
           </div>
@@ -882,12 +896,12 @@ function HomeResponseStage({ operatorRequests, onOperatorRequestResponse, replyH
   );
 }
 
-function formatResponseDay(at: Date): string {
+function formatResponseDay(at: Date, t: Translate): string {
   const now = new Date();
   const yesterday = new Date(now);
   yesterday.setDate(yesterday.getDate() - 1);
-  if (at.toDateString() === now.toDateString()) return "Today";
-  if (at.toDateString() === yesterday.toDateString()) return "Yesterday";
+  if (at.toDateString() === now.toDateString()) return t("home.today");
+  if (at.toDateString() === yesterday.toDateString()) return t("home.yesterday");
   return at.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 }
 
@@ -898,16 +912,18 @@ function isCompactHomeResponse(text: string, attachments: ChatAttachmentView[]):
 }
 
 function HomeResponseAttachments({ attachments }: { attachments: ChatAttachmentView[] }) {
+  const t = useTranslate();
+
   return (
-    <section className="home-response-artifacts" aria-label="Evidence and references">
-      <h2><Glyph name="paperclip" size={12} /> Evidence &amp; references</h2>
+    <section className="home-response-artifacts" aria-label={t("home.evidenceAria")}>
+      <h2><Glyph name="paperclip" size={12} /> {t("home.evidence")}</h2>
       <div>
         {attachments.map((attachment) => (
           <article key={attachment.id} title={`${attachment.name}\n${attachment.type || attachment.label}`}>
             <span><Glyph name={attachment.type.startsWith("image/") ? "image" : "file"} size={16} /></span>
             <span>
               <strong>{attachment.name}</strong>
-              <small>{[attachment.size > 0 ? formatVoiceBytes(attachment.size) : "", formatResponseArtifactType(attachment)].filter(Boolean).join(" · ")}</small>
+              <small>{[attachment.size > 0 ? formatVoiceBytes(attachment.size, t) : "", formatResponseArtifactType(attachment)].filter(Boolean).join(" · ")}</small>
             </span>
           </article>
         ))}
@@ -938,6 +954,8 @@ function HomeCommandDock({ arriving, awaitingClientResult, callActive, commandsA
   projectedFileSources: readonly ProjectedFileSource[];
   workspace: ChatWorkspace;
 }) {
+  const t = useTranslate();
+
   const [deferredStopAtMs, setDeferredStopAtMs] = useState(0);
   const { interruptActiveTurn, turnOpen } = workspace;
   useEffect(() => {
@@ -994,7 +1012,7 @@ function HomeCommandDock({ arriving, awaitingClientResult, callActive, commandsA
           onSubmit={workspace.submit}
           onTextChange={workspace.setText}
           onVoiceStart={onVoiceStart}
-          placeholder="Message Home"
+          placeholder={t("home.messagePlaceholder")}
           providerInterfaceId={workspace.providerInterfaceId}
           providerModel={workspace.providerModel}
           providerInterfaces={workspace.providerInterfaces}
@@ -1035,6 +1053,8 @@ function HomeWidgetsControl({ accessProfile, errors, hasHiddenSurfaces, onOpenCh
   surfaceVisible: (surface: AdmittedClientSurfaceDocument) => boolean;
   surfaces: AdmittedClientSurfaceDocument[];
 }) {
+  const t = useTranslate();
+
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1065,15 +1085,15 @@ function HomeWidgetsControl({ accessProfile, errors, hasHiddenSurfaces, onOpenCh
             initial={{ opacity: 0, scale: 0.985, y: 4 }}
             transition={{ duration: 0.15, ease: [0.19, 1, 0.22, 1] }}
           >
-            <OcMenuSurface aria-label="Home widgets" className="home-widgets-menu-surface" role="menu">
-              <OcMenuSectionLabel>Home widgets</OcMenuSectionLabel>
+            <OcMenuSurface aria-label={t("home.widgets")} className="home-widgets-menu-surface" role="menu">
+              <OcMenuSectionLabel>{t("home.widgets")}</OcMenuSectionLabel>
               {errors.map((error, index) => <p className="home-widgets-menu-error" key={index} role="alert">{error}</p>)}
               {surfaces.map((surface) => {
                 const visible = surfaceVisible(surface);
                 return (
                   <OcMenuItem
                     aria-checked={visible}
-                    description={surface.document.target.kind === "voice.window" ? "Window" : "Widget"}
+                    description={surface.document.target.kind === "voice.window" ? t("home.kindWindow") : t("home.kindWidget")}
                     key={homeSurfaceIdentity(surface)}
                     label={surface.document.title}
                     leadingIcon={surface.document.glyph}
@@ -1083,13 +1103,13 @@ function HomeWidgetsControl({ accessProfile, errors, hasHiddenSurfaces, onOpenCh
                   />
                 );
               })}
-              {surfaces.length === 0 ? <span className="home-widgets-menu-empty">No widgets available.</span> : null}
+              {surfaces.length === 0 ? <span className="home-widgets-menu-empty">{t("home.noWidgets")}</span> : null}
               <div aria-hidden="true" className="home-widgets-menu-separator" />
-              {hasHiddenSurfaces ? <OcMenuItem label="Restore all" leadingIcon="viewAll" onClick={onShowAll} role="menuitem" /> : null}
-              <OcMenuItem label="Reset positions" leadingIcon="refresh" onClick={() => {
+              {hasHiddenSurfaces ? <OcMenuItem label={t("home.restoreAll")} leadingIcon="viewAll" onClick={onShowAll} role="menuitem" /> : null}
+              <OcMenuItem label={t("home.resetPositions")} leadingIcon="refresh" onClick={() => {
                 try {
                   const previous = resetVoiceWidgetLayout(accessProfile);
-                  appToast.info("Home widget positions reset", 8, {
+                  appToast.info(t("home.positionsReset"), 8, {
                     action: {
                       label: "Undo",
                       onSelect: () => {
@@ -1123,7 +1143,7 @@ function findProjectionTarget(topology: TopologySnapshot, runId: string): Projec
   return { environment: null, run: null };
 }
 
-function projectContext(target: ProjectionTarget, projectName: string): ProjectionItem[] {
+function projectContext(target: ProjectionTarget, projectName: string, t: Translate): ProjectionItem[] {
   const run = target.run;
   const artifacts = run?.artifacts || [];
   const files = artifacts.filter((artifact) => /file|path|workspace|attachment|source|code/i.test(
@@ -1132,15 +1152,15 @@ function projectContext(target: ProjectionTarget, projectName: string): Projecti
   const recent = artifacts.slice(0, 2).map((artifact) => artifact.name).join("\n");
   const roots = run ? projectedRunRoots(run) : [];
   return [
-    { label: "Project", detail: projectName, tone: "accent" },
-    { label: "Focus", detail: run?.goal || target.environment?.goal || "No focus" },
-    { label: "Files", detail: run ? `${files.length} in context` : "No files" },
-    { label: "Recent", detail: recent || "Nothing recent" },
+    { label: t("home.widget.project"), detail: projectName, tone: "accent" },
+    { label: t("home.widget.focus"), detail: run?.goal || target.environment?.goal || t("home.widget.noFocus") },
+    { label: t("home.widget.files"), detail: run ? t("home.widget.inContext", { count: files.length }) : t("home.widget.noFiles") },
+    { label: t("home.widget.recent"), detail: recent || t("home.widget.nothingRecent") },
     ...(roots.length
-      ? roots.map((root) => ({ label: "Workspace", detail: root }))
-      : [{ label: "Workspace", detail: "No workspace" }]),
-    ...(run?.interfaces || []).map((item) => ({ label: "Interface", detail: item.name, state: item.status })),
-    ...(run?.bindings || []).map((item) => ({ label: "Binding", detail: item.name, state: item.status })),
+      ? roots.map((root) => ({ label: t("home.widget.workspace"), detail: root }))
+      : [{ label: t("home.widget.workspace"), detail: t("home.widget.noWorkspace") }]),
+    ...(run?.interfaces || []).map((item) => ({ label: t("home.widget.interface"), detail: item.name, state: item.status })),
+    ...(run?.bindings || []).map((item) => ({ label: t("home.widget.binding"), detail: item.name, state: item.status })),
   ];
 }
 
@@ -1153,15 +1173,15 @@ function projectedRunWorkerEnvironments(run: RunProjection | null | undefined) {
       : [];
 }
 
-function projectTools(target: ProjectionTarget): ProjectionItem[] {
+function projectTools(target: ProjectionTarget, t: Translate): ProjectionItem[] {
   const environments = projectedRunWorkerEnvironments(target.run);
   const tools = environments.flatMap((environment) => environment.tools.map((tool) => ({ environment, tool })));
-  if (!tools.length) return [{ glyph: "plugins", label: "No active tools", state: "Off" }];
+  if (!tools.length) return [{ glyph: "plugins", label: t("home.widget.noActiveTools"), state: t("home.widget.off") }];
   return tools.map(({ environment, tool }) => ({
     glyph: glyphForTool(tool),
     label: readableTool(tool),
     detail: `${environment.label} · ${tool}`,
-    state: normalizeState(environment.status || "Unavailable"),
+    state: normalizeState(environment.status || "Unavailable", t),
   }));
 }
 
@@ -1179,16 +1199,16 @@ function projectedRunRoots(run: RunProjection): string[] {
   return [...roots];
 }
 
-function projectGoals(target: ProjectionTarget): ProjectionItem[] {
+function projectGoals(target: ProjectionTarget, t: Translate): ProjectionItem[] {
   const values = [target.run?.goal, target.environment?.goal]
     .filter((value): value is string => Boolean(value && value.trim()));
   const unique = [...new Set(values)];
   return unique.length
     ? unique.map((goal) => ({ glyph: "target", label: goal, detail: target.run?.statusLabel || target.environment?.statusLabel }))
-    : [{ glyph: "target", label: "No goals", detail: "Nothing is active yet." }];
+    : [{ glyph: "target", label: t("home.widget.noGoals"), detail: t("home.widget.nothingActiveYet") }];
 }
 
-function projectMemory(target: ProjectionTarget): ProjectionItem[] {
+function projectMemory(target: ProjectionTarget, t: Translate): ProjectionItem[] {
   const artifacts = target.run?.artifacts || [];
   const explicitMemory = artifacts.filter((item) => /memory|persona|context/i.test(`${item.name} ${item.description} ${item.tag}`));
   const visible = explicitMemory.length ? explicitMemory : artifacts;
@@ -1196,18 +1216,18 @@ function projectMemory(target: ProjectionTarget): ProjectionItem[] {
     glyph: "artifact",
     label: item.name,
     detail: item.description || item.tag,
-    state: explicitMemory.length ? item.status : "Bound artifact",
+    state: explicitMemory.length ? item.status : t("home.widget.boundArtifact"),
   }));
 }
 
-function projectInsights(activity: HomeRunActivity): InsightsWidget {
+function projectInsights(activity: HomeRunActivity, t: Translate): InsightsWidget {
   const entries = activity.entries.filter((entry) => entry.createdAtMs > 0);
   if (!entries.length) {
     return {
-      label: "Home activity",
+      label: t("home.widget.homeActivity"),
       value: "0",
-      change: "Ready",
-      changeDetail: "for the next movement",
+      change: t("home.widget.ready"),
+      changeDetail: t("home.widget.forNextMovement"),
       series: [0, 0, 0, 0, 0, 0, 0, 0],
     };
   }
@@ -1223,10 +1243,10 @@ function projectInsights(activity: HomeRunActivity): InsightsWidget {
   const earlier = series.slice(0, 4).reduce((total, value) => total + value, 0);
   const delta = recent - earlier;
   return {
-    label: "Home activity",
+    label: t("home.widget.homeActivity"),
     value: String(activity.total || entries.length),
-    change: delta === 0 ? "Even" : delta > 0 ? `+${delta}` : String(delta),
-    changeDetail: "recent movements",
+    change: delta === 0 ? t("home.widget.even") : delta > 0 ? `+${delta}` : String(delta),
+    changeDetail: t("home.widget.recentMovements"),
     series,
   };
 }
@@ -1262,13 +1282,13 @@ export function projectTaskProgress(
   };
 }
 
-function projectUpcomingScheduled(chatRuns: ChatRun[]): UpcomingScheduledWidgetItem[] {
+function projectUpcomingScheduled(chatRuns: ChatRun[], t: Translate): UpcomingScheduledWidgetItem[] {
   const now = Date.now();
   return chatRuns
     .filter((run) => run.nextScheduledAtMs > now)
     .sort((left, right) => left.nextScheduledAtMs - right.nextScheduledAtMs)
     .map((run) => ({
-      at: formatScheduledTime(run.nextScheduledAtMs, now),
+      at: formatScheduledTime(run.nextScheduledAtMs, now, t),
       label: run.title,
     }));
 }
@@ -1289,14 +1309,14 @@ function homeEnvironmentIds(topology: TopologySnapshot, rootId: string): Set<str
   return ids;
 }
 
-function formatScheduledTime(timestamp: number, now: number): string {
+function formatScheduledTime(timestamp: number, now: number, t: Translate): string {
   const at = new Date(timestamp);
   const today = new Date(now);
   const tomorrow = new Date(now);
   tomorrow.setDate(tomorrow.getDate() + 1);
   const sameDay = at.toDateString() === today.toDateString();
   const nextDay = at.toDateString() === tomorrow.toDateString();
-  const day = sameDay ? "Today" : nextDay ? "Tomorrow" : at.toLocaleDateString([], { day: "numeric", month: "short" });
+  const day = sameDay ? t("home.today") : nextDay ? t("home.widget.tomorrow") : at.toLocaleDateString([], { day: "numeric", month: "short" });
   return `${day}, ${at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
 
@@ -1315,18 +1335,18 @@ function readableTool(tool: string): string {
   return tail.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function normalizeState(value: string): string {
+function normalizeState(value: string, t: Translate): string {
   const normalized = value.trim().toLowerCase();
-  if (["active", "running", "ready", "attached"].includes(normalized)) return "Ready";
-  if (["idle", "parked"].includes(normalized)) return "Standby";
-  if (!normalized || normalized === "unknown") return "Unavailable";
+  if (["active", "running", "ready", "attached"].includes(normalized)) return t("home.widget.ready");
+  if (["idle", "parked"].includes(normalized)) return t("home.widget.standby");
+  if (!normalized || normalized === "unknown") return t("home.widget.unavailable");
   return normalized.replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function homeEnvironmentStatus(target: ProjectionTarget, loading: boolean): { label: string; tone: string } {
+function homeEnvironmentStatus(target: ProjectionTarget, loading: boolean, t: Translate): { label: string; tone: string } {
   if (loading) return { label: "", tone: "pending" };
   const environment = target.environment;
-  const label = environment?.name || environment?.goal || target.run?.eeId || "Execution environment unavailable";
+  const label = environment?.name || environment?.goal || target.run?.eeId || t("home.voice.executionEnvUnavailable");
   if (environment?.status === "active") return { label, tone: "local" };
   if (environment?.status === "blocked") return { label, tone: "error" };
   if (environment?.status === "idle") return { label, tone: "muted" };
@@ -1345,12 +1365,12 @@ function readStoredBoolean(key: string, fallback: boolean): boolean {
   return fallback;
 }
 
-function readStoredStringSet(key: string): Set<string> | null {
+function readStoredStringSet(key: string, t: Translate): Set<string> | null {
   const raw = window.localStorage.getItem(key);
   if (raw === null) return null;
   const value: unknown = JSON.parse(raw);
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
-    throw new Error("Saved Home widget visibility is malformed");
+    throw new Error(t("home.widget.visibilityMalformed"));
   }
   return new Set(value);
 }

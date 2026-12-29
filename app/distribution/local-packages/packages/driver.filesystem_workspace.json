@@ -11,7 +11,13 @@
     "description": "Your project folders: read and edit files, run commands and keep processes running.",
     "developer": "Octopus",
     "category": "worker_environment",
-    "icon": "folderOpen"
+    "icon": "folderOpen",
+    "localized": {
+      "zh-Hans": {
+        "name": "文件系统工作区",
+        "description": "你的项目文件夹：读写文件、运行命令并保持进程运行。"
+      }
+    }
   },
   "members": [
     {

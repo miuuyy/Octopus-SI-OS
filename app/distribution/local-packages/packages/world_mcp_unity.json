@@ -11,7 +11,13 @@
     "description": "Work in your open Unity project through the MCP for Unity server on this Mac: inspect and change scenes, assets, scripts and builds.",
     "developer": "Octopus",
     "category": "plugin",
-    "icon": "code"
+    "icon": "code",
+    "localized": {
+      "zh-Hans": {
+        "name": "Unity MCP",
+        "description": "通过本机上的 MCP for Unity 服务器在你打开的 Unity 项目中工作：检查并修改场景、资源、脚本和构建。"
+      }
+    }
   },
   "required_packages": [
     "world_mcp_example"

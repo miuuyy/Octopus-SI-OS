@@ -1,4 +1,6 @@
 import "./gestureIllustration.css";
+import { useTranslate } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/catalog";
 
 export type GestureArtId = "point" | "pinch" | "carry" | "throw" | "resize" | "swipe_left" | "swipe_right" | "two_finger_swipe_left" | "two_finger_swipe_right" | "fist";
 
@@ -11,22 +13,23 @@ const FINGERS = [
   { id: "little", x: 39.5, extended: { y: 17, height: 19 }, curled: { y: 25, height: 11 } },
 ] as const;
 
-const LABELS: Record<GestureArtId, string> = {
-  point: "A pointing hand moving right while the highlight steps across three buttons",
-  pinch: "Thumb and index finger touching and letting go, pressing a button",
-  carry: "A pinched hand carrying a card to a target on the right",
-  throw: "A pinched hand flicking a card away and opening as it lets go",
-  resize: "Two pinched hands pulling apart while the box between them grows",
-  swipe_left: "An open hand flicking quickly to the left",
-  swipe_right: "An open hand flicking quickly to the right",
-  two_finger_swipe_left: "Two raised fingers flicking left while the highlighted tab steps left",
-  two_finger_swipe_right: "Two raised fingers flicking right while the highlighted tab steps right",
-  fist: "A closed fist held still while a ring fills around it",
+const LABEL_KEYS: Record<GestureArtId, MessageKey> = {
+  point: "gestures.illustration.point",
+  pinch: "gestures.illustration.pinch",
+  carry: "gestures.illustration.carry",
+  throw: "gestures.illustration.throw",
+  resize: "gestures.illustration.resize",
+  swipe_left: "gestures.illustration.swipeLeft",
+  swipe_right: "gestures.illustration.swipeRight",
+  two_finger_swipe_left: "gestures.illustration.twoFingerSwipeLeft",
+  two_finger_swipe_right: "gestures.illustration.twoFingerSwipeRight",
+  fist: "gestures.illustration.fist",
 };
 
 export function GestureIllustration({ gesture, size = "small" }: { gesture: GestureArtId; size?: "small" | "large" }) {
+  const t = useTranslate();
   return (
-    <svg aria-label={LABELS[gesture]} className={`gesture-art is-${gesture} is-${size}`} role="img" viewBox="0 0 160 100">
+    <svg aria-label={t(LABEL_KEYS[gesture])} className={`gesture-art is-${gesture} is-${size}`} role="img" viewBox="0 0 160 100">
       <Scene gesture={gesture} />
     </svg>
   );

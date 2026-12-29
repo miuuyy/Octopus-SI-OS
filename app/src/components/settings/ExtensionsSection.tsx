@@ -48,19 +48,23 @@ import { ConnectLogoRow } from "../applications/ApplicationLogo";
 import { OctopusLoadingState } from "../navigation/OctopusLoadingState";
 import { OctopusSpinner } from "../navigation/OctopusSpinner";
 import { SettingsHeading } from "./SettingsHeading";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
+import { errorText } from "../../errorText";
+import type { MessageKey } from "../../i18n/catalog";
+import { localizeBuiltinExtensions } from "../../extensions/builtinCopy";
 
-const CATEGORY_COPY: Record<ClientExtensionCategory, { title: string }> = {
+const CATEGORY_COPY: Record<ClientExtensionCategory, { titleKey: MessageKey }> = {
   widget: {
-    title: "Widgets",
+    titleKey: "settings.extensions.catWidgets",
   },
   tab: {
-    title: "Tabs & panels",
+    titleKey: "settings.extensions.catTabs",
   },
   repair: {
-    title: "Repairs",
+    titleKey: "settings.extensions.catRepairs",
   },
   input: {
-    title: "Input",
+    titleKey: "settings.extensions.catInput",
   },
 };
 
@@ -78,6 +82,8 @@ export function ExtensionsSection({
   onOpenDestination: (destination: ClientExtensionDestination) => void;
   registry: ClientExtensionRegistryState;
 }) {
+  const t = useTranslate();
+  const extensions = useMemo(() => localizeBuiltinExtensions(registry.extensions, t), [registry.extensions, t]);
   const clientPreferences = useClientPreferences();
   const setClientPreferences = useSetClientPreferences();
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
@@ -103,23 +109,23 @@ export function ExtensionsSection({
   useAppErrorToast(actionError);
 
   const visible = useMemo(
-    () => rankExtensions(registry.extensions, browseQuery),
-    [browseQuery, registry.extensions],
+    () => rankExtensions(extensions, browseQuery, t),
+    [browseQuery, extensions, t],
   );
   const installed = useMemo(
-    () => registry.extensions.filter((extension) => extension.installed),
-    [registry.extensions],
+    () => extensions.filter((extension) => extension.installed),
+    [extensions],
   );
   const visibleInstalled = useMemo(
-    () => rankExtensions(installed, manageQuery),
+    () => rankExtensions(installed, manageQuery, t),
     [installed, manageQuery],
   );
-  const selected = registry.extensions.find((extension) => extension.manifest.id === selectedId) ?? null;
-  const setup = registry.extensions.find((extension) => extension.manifest.id === setupId) ?? null;
-  const install = registry.extensions.find((extension) => extension.manifest.id === installId) ?? null;
-  const ready = registry.extensions.find((extension) => extension.manifest.id === readyId) ?? null;
-  const uninstall = registry.extensions.find((extension) => extension.manifest.id === uninstallId) ?? null;
-  const detected = registry.extensions.find((extension) => (
+  const selected = extensions.find((extension) => extension.manifest.id === selectedId) ?? null;
+  const setup = extensions.find((extension) => extension.manifest.id === setupId) ?? null;
+  const install = extensions.find((extension) => extension.manifest.id === installId) ?? null;
+  const ready = extensions.find((extension) => extension.manifest.id === readyId) ?? null;
+  const uninstall = extensions.find((extension) => extension.manifest.id === uninstallId) ?? null;
+  const detected = extensions.find((extension) => (
     extension.admission === "pending" && extension.lifecycle.receiptState !== "invalid"
   )) ?? null;
   const keyboardIds = (catalogView === "manage" ? visibleInstalled : visible)
@@ -420,6 +426,7 @@ function ExtensionBrowseView({
   query: string;
   registry: ClientExtensionRegistryState;
 }) {
+  const t = useTranslate();
   return (
     <div>
       <SettingsHeading
@@ -430,27 +437,27 @@ function ExtensionBrowseView({
             size="sm"
             variant="ghost"
           >
-            Open folder
+            {t("settings.extensions.openFolder")}
           </OcButton>
         )}
-        description="Add focused capabilities to Home and other parts of Octopus. Extensions stay local to this app."
-        title="Extensions"
+        description={t("settings.extensions.description")}
+        title={t("settings.section.extensions")}
       />
       <ExtensionCatalogSearch
         id="extensions-settings-search"
         onChange={onQueryChange}
         onKeyDown={onSearchKeyDown}
-        placeholder="Search extensions"
+        placeholder={t("settings.extensions.search")}
         value={query}
       />
       <div className="flex flex-col gap-8 pt-3">
         {!registry.mutable ? <ExtensionReadOnlyNotice /> : null}
         {registry.loading ? (
-          <CatalogLoadingState label="Loading extensions…" />
+          <CatalogLoadingState label={t("settings.extensions.loading")} />
         ) : registry.errors.length && registry.extensions.length === 0 ? (
-          <OcEmptyState detail={registry.errors.join("\n")} glyph="warning" size="compact" title="Extensions could not be loaded" tone="danger" />
+          <OcEmptyState detail={registry.errors.map((error) => errorText(error, t)).join("\n")} glyph="warning" size="compact" title={t("settings.extensions.loadFailed")} tone="danger" />
         ) : extensions.length === 0 ? (
-          <OcEmptyState glyph="search" size="compact" title="No extensions found" />
+          <OcEmptyState glyph="search" size="compact" title={t("settings.extensions.noResults")} />
         ) : (
           <>
             {installed.length ? (
@@ -458,8 +465,9 @@ function ExtensionBrowseView({
                 getItemKey={extensionKey}
                 getItemLabel={extensionName}
                 items={installed}
-                manageLabel="Manage installed extensions"
+                manageLabel={t("settings.extensions.manageInstalled")}
                 onManage={onManage}
+                title={t("settings.extensions.installed")}
                 onOpen={(extension) => onOpen(extension.manifest.id)}
                 renderIcon={(extension, size) => (
                   <ExtensionVisual className="size-full" extension={extension} size={size === "tile" ? 18 : 8} />
@@ -490,7 +498,7 @@ function ExtensionBrowseView({
                   )}
                   renderItemPreview={(extension) => <Glyph name={extension.manifest.glyph} size={8} />}
                   resetKey={`${category}:${query}`}
-                  title={copy.title}
+                  title={t(copy.titleKey)}
                   visibleItemLimit={6}
                 />
               );
@@ -532,12 +540,13 @@ function ExtensionManageView({
   query: string;
   registry: ClientExtensionRegistryState;
 }) {
-  const hasInstalledExtensions = registry.extensions.some((extension) => extension.installed);
+  const t = useTranslate();
+  const hasInstalledExtensions = extensions.some((extension) => extension.installed);
   return (
     <div>
       <button className="mb-5 flex w-fit cursor-interaction items-center gap-1.5 rounded-lg px-2 py-1 text-sm text-token-text-secondary hover:bg-token-list-hover-background hover:text-token-foreground" onClick={onBack} type="button">
         <Glyph name="arrowLeft" size={14} />
-        <span>Extensions</span>
+        <span>{t("settings.section.extensions")}</span>
       </button>
       <SettingsHeading
         actions={(
@@ -547,30 +556,30 @@ function ExtensionManageView({
             size="sm"
             variant="ghost"
           >
-            Open folder
+            {t("settings.extensions.openFolder")}
           </OcButton>
         )}
-        description="Set up or remove extensions already installed in this client."
-        title="Manage extensions"
+        description={t("settings.extensions.manageDescription")}
+        title={t("settings.extensions.manageTitle")}
       />
       <ExtensionCatalogSearch
         id="extensions-manage-search"
         onChange={onQueryChange}
         onKeyDown={onSearchKeyDown}
-        placeholder="Search installed extensions"
+        placeholder={t("settings.extensions.searchInstalled")}
         value={query}
       />
       <div className="flex flex-col gap-8 pt-3">
         {!registry.mutable ? <ExtensionReadOnlyNotice /> : null}
         {registry.loading ? (
-          <OctopusLoadingState>Loading installed extensions…</OctopusLoadingState>
+          <OctopusLoadingState>{t("settings.extensions.loadingInstalled")}</OctopusLoadingState>
         ) : registry.errors.length && registry.extensions.length === 0 ? (
-          <OcEmptyState detail={registry.errors.join("\n")} glyph="warning" size="compact" title="Extensions could not be loaded" tone="danger" />
+          <OcEmptyState detail={registry.errors.map((error) => errorText(error, t)).join("\n")} glyph="warning" size="compact" title={t("settings.extensions.loadFailed")} tone="danger" />
         ) : extensions.length === 0 ? (
           <OcEmptyState
             glyph={query ? "search" : "plugins"}
             size="compact"
-            title={query && hasInstalledExtensions ? "No installed extensions found" : "No extensions installed"}
+            title={query && hasInstalledExtensions ? t("settings.extensions.noInstalledFound") : t("settings.extensions.noInstalled")}
           />
         ) : (
           <>
@@ -594,7 +603,7 @@ function ExtensionManageView({
                 renderItemPreview={(extension) => <Glyph name={extension.manifest.glyph} size={8} />}
                 resetKey={`manage:${query}`}
                 showCount
-                title="Installed"
+                title={t("settings.extensions.installed")}
                 visibleItemLimit={12}
               />
             </div>
@@ -631,21 +640,23 @@ function ExtensionCatalogSearch({ id, onChange, onKeyDown, placeholder, value }:
 }
 
 function ExtensionReadOnlyNotice() {
+  const t = useTranslate();
   return (
     <div className="flex items-start gap-2 rounded-xl border border-token-border/40 bg-token-foreground/3 px-3 py-2.5 text-sm text-token-text-secondary">
       <Glyph className="mt-0.5 shrink-0" name="lock" size={14} />
-      <span>Extensions are read-only in the Test profile. Switch to Administrator to install, remove, or configure them.</span>
+      <span>{t("settings.extensions.readOnlyNotice")}</span>
     </div>
   );
 }
 
 function ExtensionRegistryErrors({ errors }: { errors: string[] }) {
+  const t = useTranslate();
   return (
     <div className="flex flex-col gap-2 border-t border-token-border-light pt-4">
       {errors.map((error) => (
         <div className="flex items-start gap-2 text-sm text-token-error-foreground" key={error}>
           <Glyph className="mt-0.5 shrink-0" name="warning" size={14} />
-          <span className="[overflow-wrap:anywhere]">{error}</span>
+          <span className="[overflow-wrap:anywhere]" title={errorText(error, t) === error ? undefined : error}>{errorText(error, t)}</span>
         </div>
       ))}
     </div>
@@ -687,6 +698,7 @@ function ExtensionCard({
   setRef: (node: HTMLDivElement | null) => void;
   view?: "browse" | "manage";
 }) {
+  const t = useTranslate();
   return (
     <div
       className={cx(
@@ -724,7 +736,7 @@ function ExtensionCard({
             size="xs"
             variant="ghost"
           >
-            Manage
+            {t("settings.extensions.manage")}
           </OcButton>
         ) : onInstall ? (
           <OcAnimatedActionSlot>
@@ -735,10 +747,10 @@ function ExtensionCard({
                 onInstall();
               }}
               size="sm"
-              title={extension.lifecycle.receiptState === "invalid" ? extension.lifecycle.error || "The installation receipt could not be verified." : undefined}
+              title={extension.lifecycle.receiptState === "invalid" ? extension.lifecycle.error || t("settings.extensions.receiptUnverified") : undefined}
               variant="outline"
             >
-              {extensionInstallActionLabel(extension, busy)}
+              {extensionInstallActionLabel(extension, busy, t)}
             </OcButton>
           </OcAnimatedActionSlot>
         ) : null}
@@ -748,18 +760,19 @@ function ExtensionCard({
 }
 
 function ExtensionStateStatus({ busy = false, extension }: { busy?: boolean; extension: ClientExtensionRecord }) {
+  const t = useTranslate();
   if (busy && !extension.installed) return null;
   if (extension.lifecycle.receiptState === "invalid") {
-    return <OcStatus className="shrink-0" label="Installation issue" tone="danger" />;
+    return <OcStatus className="shrink-0" label={t("settings.extensions.installationIssue")} tone="danger" />;
   }
   if (extension.installed) {
-    return extension.configured ? null : <OcStatus className="shrink-0" label="Needs setup" tone="warning" />;
+    return extension.configured ? null : <OcStatus className="shrink-0" label={t("settings.extensions.needsSetup")} tone="warning" />;
   }
   if (extension.admission === "pending") {
-    return <OcStatus className="shrink-0" label={extensionNeedsUpdate(extension) ? "Review update" : "Review required"} tone="warning" />;
+    return <OcStatus className="shrink-0" label={extensionNeedsUpdate(extension) ? t("settings.extensions.reviewUpdate") : t("settings.extensions.reviewRequired")} tone="warning" />;
   }
   if (extensionNeedsUpdate(extension)) {
-    return <OcStatus className="shrink-0" label="Update available" tone="warning" />;
+    return <OcStatus className="shrink-0" label={t("settings.extensions.updateAvailable")} tone="warning" />;
   }
   return null;
 }
@@ -768,10 +781,10 @@ function extensionNeedsUpdate(extension: ClientExtensionRecord): boolean {
   return extension.lifecycle.receiptState === "stale" && extension.lifecycle.desiredState === "installed";
 }
 
-function extensionInstallActionLabel(extension: ClientExtensionRecord, busy: boolean): string {
-  if (busy) return extensionNeedsUpdate(extension) ? "Updating…" : "Installing…";
-  if (extension.admission === "pending") return "Review";
-  return extensionNeedsUpdate(extension) ? "Update" : "Install";
+function extensionInstallActionLabel(extension: ClientExtensionRecord, busy: boolean, t: Translate): string {
+  if (busy) return extensionNeedsUpdate(extension) ? t("settings.extensions.updating") : t("settings.extensions.installing");
+  if (extension.admission === "pending") return t("settings.extensions.review");
+  return extensionNeedsUpdate(extension) ? t("settings.extensions.update") : t("settings.extensions.install");
 }
 
 function ExtensionDetail({ busy, extension, mutable, onBack, onInstall, onOpenDestination, onSetup, onUninstall }: {
@@ -784,17 +797,18 @@ function ExtensionDetail({ busy, extension, mutable, onBack, onInstall, onOpenDe
   onSetup: () => void;
   onUninstall: () => void;
 }) {
+  const t = useTranslate();
   const moreRef = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const destination = clientExtensionDestination(extension);
   const sources = extension.manifest.sources ?? [];
   const surfaceSourceCount = extension.surface?.document.sources?.length ?? 0;
   const needsSetup = extension.installed && !extension.configured;
-  const receiptIssue = extension.lifecycle.error || "The installation receipt could not be verified.";
+  const receiptIssue = extension.lifecycle.error || t("settings.extensions.receiptUnverified");
   return (
     <div className="@container mx-auto flex w-full max-w-[var(--thread-content-max-width)] flex-col gap-[var(--detail-page-section-gap)] [--detail-page-inline-inset:var(--padding-row-x)] [--detail-page-section-gap:calc(var(--spacing)*6)]">
       <button className="flex w-fit min-w-0 cursor-interaction items-center gap-1.5 rounded-lg px-2 py-1 text-sm text-secondary hover:bg-primary-ghost-hover hover:text-default focus:outline-none" onClick={onBack} type="button">
-        <span>Extensions</span>
+        <span>{t("settings.section.extensions")}</span>
         <span className="text-tertiary">/</span>
         <span className="truncate text-default">{extension.manifest.name}</span>
       </button>
@@ -806,24 +820,24 @@ function ExtensionDetail({ busy, extension, mutable, onBack, onInstall, onOpenDe
               <span className="min-w-0 break-words">{extension.manifest.name}</span>
               <ExtensionStateStatus busy={busy} extension={extension} />
             </h1>
-            <p className="m-0 text-base text-secondary">By {extension.manifest.developer} • {extension.manifest.description}</p>
+            <p className="m-0 text-base text-secondary">{t("settings.extensions.byDeveloper", { name: extension.manifest.developer })} • {extension.manifest.description}</p>
           </div>
           <div className="flex max-w-full shrink-0 items-center gap-2">
             {extension.installed ? (
               <>
                 {sources.length ? (
                   <OcButton disabled={busy || !mutable} onClick={onSetup} size="sm" variant={needsSetup ? "primary" : "outline"}>
-                    {extension.configured ? "Edit setup" : "Set up"}
+                    {extension.configured ? t("settings.extensions.editSetup") : t("settings.extensions.setUp")}
                   </OcButton>
                 ) : null}
                 {destination && !needsSetup ? (
                   <OcButton onClick={() => onOpenDestination(destination)} size="sm" variant="primary">
-                    {extensionOpenLabel(extension)}
+                    {extensionOpenLabel(extension, t)}
                   </OcButton>
                 ) : null}
-                <OcIconButton buttonRef={moreRef} disabled={busy || !mutable} glyph="more" label="More actions" onClick={() => setMoreOpen(true)} variant="ghost" />
+                <OcIconButton buttonRef={moreRef} disabled={busy || !mutable} glyph="more" label={t("settings.extensions.moreActions")} onClick={() => setMoreOpen(true)} variant="ghost" />
                 <OcDropdown align="end" anchorRef={moreRef} contentWidth="menu" onOpenChange={setMoreOpen} open={moreOpen}>
-                  <OcMenuItem label="Uninstall" leadingIcon="trash" onClick={() => { setMoreOpen(false); onUninstall(); }} role="menuitem" tone="danger" />
+                  <OcMenuItem label={t("settings.extensions.uninstall")} leadingIcon="trash" onClick={() => { setMoreOpen(false); onUninstall(); }} role="menuitem" tone="danger" />
                 </OcDropdown>
               </>
             ) : (
@@ -836,7 +850,7 @@ function ExtensionDetail({ busy, extension, mutable, onBack, onInstall, onOpenDe
               >
                 <span className="flex items-center gap-2">
                   {busy ? <OctopusSpinner className="icon-xs" /> : null}
-                  {extensionInstallActionLabel(extension, busy)}
+                  {extensionInstallActionLabel(extension, busy, t)}
                 </span>
               </OcButton>
             )}
@@ -845,24 +859,24 @@ function ExtensionDetail({ busy, extension, mutable, onBack, onInstall, onOpenDe
       </header>
       {extension.lifecycle.receiptState === "invalid" ? (
         <div className="mx-[var(--detail-page-inline-inset,0px)] rounded-xl border border-token-error-foreground/25 bg-token-error-background px-4 py-3 text-sm text-token-error-foreground" role="alert">
-          <div className="font-medium">Installation issue</div>
+          <div className="font-medium">{t("settings.extensions.installationIssue")}</div>
           <div className="mt-1 whitespace-pre-wrap text-xs opacity-90">{receiptIssue}</div>
         </div>
       ) : null}
-      <DetailSection title="Includes">
-        <DetailRow label={extensionCategoryLabel(extension.manifest.category)} value={extensionDestinationLabel(extension.manifest.category)} />
-        {sources.length === 0 && surfaceSourceCount === 0 ? <DetailRow label="Setup" value="No setup needed" /> : null}
-        {surfaceSourceCount ? <DetailRow label="Reads" value={`${surfaceSourceCount} local source${surfaceSourceCount === 1 ? "" : "s"}`} /> : null}
+      <DetailSection title={t("settings.extensions.includes")}>
+        <DetailRow label={extensionCategoryLabel(extension.manifest.category, t)} value={extensionDestinationLabel(extension.manifest.category, t)} />
+        {sources.length === 0 && surfaceSourceCount === 0 ? <DetailRow label={t("settings.extensions.setupSection")} value={t("settings.extensions.noSetupNeeded")} /> : null}
+        {surfaceSourceCount ? <DetailRow label={t("settings.extensions.reads")} value={t(surfaceSourceCount === 1 ? "settings.extensions.localSourceCount_one" : "settings.extensions.localSourceCount_other", { count: surfaceSourceCount })} /> : null}
       </DetailSection>
       {sources.length ? (
-        <DetailSection title="Setup">
-          {sources.map((source) => <DetailRow key={source.id} label={source.label} mono={source.kind === "filesystem" && Boolean(extension.sourceConfiguration[source.id]?.path)} value={extensionSourceSummary(extension, source)} />)}
+        <DetailSection title={t("settings.extensions.setupSection")}>
+          {sources.map((source) => <DetailRow key={source.id} label={source.label} mono={source.kind === "filesystem" && Boolean(extension.sourceConfiguration[source.id]?.path)} value={extensionSourceSummary(extension, source, t)} />)}
         </DetailSection>
       ) : null}
-      <DetailSection title="Information">
-        <DetailRow label="Category" value={CATEGORY_COPY[extension.manifest.category].title} />
-        <DetailRow label="Developer" value={extension.manifest.developer} />
-        <DetailRow label="Version" value={extension.manifest.version} mono />
+      <DetailSection title={t("settings.extensions.information")}>
+        <DetailRow label={t("settings.extensions.category")} value={t(CATEGORY_COPY[extension.manifest.category].titleKey)} />
+        <DetailRow label={t("settings.extensions.developer")} value={extension.manifest.developer} />
+        <DetailRow label={t("settings.extensions.version")} value={extension.manifest.version} mono />
       </DetailSection>
     </div>
   );
@@ -888,9 +902,10 @@ function ExtensionDialogHeader({ extension, subtitle, title, titleId }: {
 }
 
 function ExtensionDialogFrame({ busy, children, onClose }: { busy: boolean; children: ReactNode; onClose: () => void }) {
+  const t = useTranslate();
   return (
     <div className="relative flex min-h-0 flex-col gap-6 overflow-hidden px-6 pt-8 pb-6">
-      <OcIconButton appearance="dialog-close" className="absolute top-4 right-4" disabled={busy} glyph="close" label="Close" onClick={onClose} />
+      <OcIconButton appearance="dialog-close" className="absolute top-4 right-4" disabled={busy} glyph="close" label={t("settings.extensions.close")} onClick={onClose} />
       {children}
     </div>
   );
@@ -928,6 +943,7 @@ function ExtensionSetupDialog({
   onRemoveCredential: (sourceId: string) => void;
   onSave: (sources: Record<string, ClientExtensionSourceConfiguration>, credentials: Record<string, string>) => void;
 }) {
+  const t = useTranslate();
   const titleId = useId();
   const [draft, setDraft] = useState<Record<string, ClientExtensionSourceConfiguration>>({});
   const [secrets, setSecrets] = useState<Record<string, string>>({});
@@ -991,7 +1007,7 @@ function ExtensionSetupDialog({
     <OcDialog ariaLabelledBy={titleId} busy={busy} onClose={onCancel} open={Boolean(extension)} size="setup">
       {extension ? (
         <ExtensionDialogFrame busy={busy} onClose={onCancel}>
-          <ExtensionDialogHeader extension={extension} subtitle={`Developed by ${extension.manifest.developer}`} title={`Set up ${extension.manifest.name}`} titleId={titleId} />
+          <ExtensionDialogHeader extension={extension} subtitle={t("settings.extensions.developedBy", { developer: extension.manifest.developer })} title={t("settings.extensions.setupNamedTitle", { name: extension.manifest.name })} titleId={titleId} />
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="flex flex-col gap-4">
               {extension.manifest.sources?.map((source) => (
@@ -1003,16 +1019,16 @@ function ExtensionSetupDialog({
                         className="min-w-0 flex-1"
                         disabled={busy}
                         label={source.label}
-                        error={draft[source.id]?.path?.trim() && !isAbsoluteClientPath(draft[source.id]?.path ?? "") ? "Use an absolute path." : undefined}
+                        error={draft[source.id]?.path?.trim() && !isAbsoluteClientPath(draft[source.id]?.path ?? "") ? t("settings.extensions.absolutePath") : undefined}
                         onChange={(event) => {
                           const path = event.currentTarget.value;
                           setDraft((current) => ({ ...current, [source.id]: { ...current[source.id], path } }));
                         }}
-                        placeholder={source.required ? source.selection === "directory" ? "/path/to/folder" : "/path/to/file" : "Optional"}
+                        placeholder={source.required ? source.selection === "directory" ? "/path/to/folder" : "/path/to/file" : t("settings.extensions.optional")}
                         showLabel={false}
                         value={draft[source.id]?.path ?? ""}
                       />
-                      <OcButton disabled={busy || accessProfile !== "live"} onClick={() => void choosePath(source.id, source.selection, source.label)} size="sm" variant="outline">Choose</OcButton>
+                      <OcButton disabled={busy || accessProfile !== "live"} onClick={() => void choosePath(source.id, source.selection, source.label)} size="sm" variant="outline">{t("settings.extensions.choose")}</OcButton>
                     </div>
                   ) : source.kind === "credential" ? (
                     <>
@@ -1026,7 +1042,7 @@ function ExtensionSetupDialog({
                             const secret = event.currentTarget.value;
                             setSecrets((current) => ({ ...current, [source.id]: secret }));
                           }}
-                          placeholder={extension.credentials[source.id] ? "Leave blank to keep the saved key" : source.required ? "Paste key" : "Optional"}
+                          placeholder={extension.credentials[source.id] ? t("settings.extensions.keepSavedKey") : source.required ? t("settings.extensions.pasteKey") : t("settings.extensions.optional")}
                           showLabel={false}
                           spellCheck={false}
                           type="password"
@@ -1041,7 +1057,7 @@ function ExtensionSetupDialog({
                                 size="sm"
                                 variant="outline"
                               >
-                                Check
+                                {t("settings.extensions.check")}
                               </OcButton>
                             ) : null}
                             <OcButton
@@ -1051,7 +1067,7 @@ function ExtensionSetupDialog({
                               tone="danger"
                               variant="ghost"
                             >
-                              Remove
+                              {t("common.remove")}
                             </OcButton>
                           </>
                         ) : null}
@@ -1074,8 +1090,8 @@ function ExtensionSetupDialog({
                 </div>
               ))}
               <ExtensionDisclosure>
-                <ExtensionDisclosureSection title="Stays on this device">
-                  <div className="text-xs text-secondary">These sources are saved privately in this Octopus Home and are available only to {extension.manifest.name}.</div>
+                <ExtensionDisclosureSection title={t("settings.extensions.staysOnDevice")}>
+                  <div className="text-xs text-secondary">{t("settings.extensions.staysOnDeviceDetail", { name: extension.manifest.name })}</div>
                 </ExtensionDisclosureSection>
               </ExtensionDisclosure>
               {localError ? <div className="text-center text-sm text-token-error-foreground" role="alert">{localError}</div> : null}
@@ -1090,7 +1106,7 @@ function ExtensionSetupDialog({
           >
             <span className="flex items-center gap-2">
               {busy ? <OctopusSpinner className="icon-xs" /> : null}
-              {busy ? "Saving…" : installAfterSave && extension.admission !== "pending" ? `Install ${extension.manifest.name}` : "Save"}
+              {busy ? t("settings.extensions.saving") : installAfterSave && extension.admission !== "pending" ? t("settings.extensions.installNamed", { name: extension.manifest.name }) : t("common.save")}
             </span>
           </OcButton>
         </ExtensionDialogFrame>
@@ -1105,18 +1121,19 @@ function ExtensionUninstallDialog({ busy, extension, onCancel, onConfirm }: {
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const t = useTranslate();
   const titleId = useId();
   return (
     <OcDialog ariaLabelledBy={titleId} busy={busy} onClose={onCancel} open={Boolean(extension)} size="compact">
       {extension ? (
         <div className="flex flex-col gap-6 p-6">
           <div className="flex flex-col gap-2">
-            <h2 className="heading-dialog m-0 font-semibold text-default" id={titleId}>Uninstall {extension.manifest.name}?</h2>
-            <p className="m-0 text-sm leading-5 text-secondary">This removes it from Octopus. Its setup is kept so you can install it again later.</p>
+            <h2 className="heading-dialog m-0 font-semibold text-default" id={titleId}>{t("settings.extensions.uninstallTitle", { name: extension.manifest.name })}</h2>
+            <p className="m-0 text-sm leading-5 text-secondary">{t("settings.extensions.uninstallDescription")}</p>
           </div>
           <div className="flex justify-end gap-2">
-            <OcButton disabled={busy} onClick={onCancel} variant="ghost">Cancel</OcButton>
-            <OcButton disabled={busy} onClick={onConfirm} tone="danger" variant="secondary">{busy ? "Uninstalling…" : "Uninstall"}</OcButton>
+            <OcButton disabled={busy} onClick={onCancel} variant="ghost">{t("common.cancel")}</OcButton>
+            <OcButton disabled={busy} onClick={onConfirm} tone="danger" variant="secondary">{busy ? t("settings.extensions.uninstalling") : t("settings.extensions.uninstall")}</OcButton>
           </div>
         </div>
       ) : null}
@@ -1130,6 +1147,7 @@ function ExtensionInstallDialog({ busy, extension, onCancel, onConfirm }: {
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const t = useTranslate();
   const titleId = useId();
   const invalid = extension?.lifecycle.receiptState === "invalid";
   const updating = extension ? extensionNeedsUpdate(extension) : false;
@@ -1151,22 +1169,22 @@ function ExtensionInstallDialog({ busy, extension, onCancel, onConfirm }: {
               <ExtensionDisclosureSection>
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="text-sm font-medium text-default">{name}</div>
-                  <OcStatus label={extensionCategoryLabel(extension.manifest.category)} />
+                  <OcStatus label={extensionCategoryLabel(extension.manifest.category, t)} />
                 </div>
                 <div className="flex flex-col gap-1 text-sm text-secondary">
-                  <div>By {extension.manifest.developer}</div>
-                  <div>Version {extension.manifest.version}</div>
+                  <div>{t("settings.extensions.byDeveloper", { name: extension.manifest.developer })}</div>
+                  <div>{t("settings.extensions.versionLine", { version: extension.manifest.version })}</div>
                 </div>
               </ExtensionDisclosureSection>
-              <ExtensionDisclosureSection title="About">
-                <div className="text-sm text-secondary">{invalid ? extension.lifecycle.error || "The installation receipt could not be verified." : extension.manifest.description}</div>
+              <ExtensionDisclosureSection title={t("settings.extensions.about")}>
+                <div className="text-sm text-secondary">{invalid ? extension.lifecycle.error || t("settings.extensions.receiptUnverified") : extension.manifest.description}</div>
               </ExtensionDisclosureSection>
               {invalid ? null : (
-                <ExtensionDisclosureSection title="Includes">
+                <ExtensionDisclosureSection title={t("settings.extensions.includes")}>
                   <div className="text-sm text-secondary">
                     {extension.manifest.category === "repair"
-                      ? "A guided repair that appears only when Octopus recognizes the matching problem and still waits for your confirmation."
-                      : `${extensionDestinationLabel(extension.manifest.category)}. ${sources.length ? "It uses only these sources:" : "It needs no setup."}`}
+                      ? t("settings.extensions.includesRepair")
+                      : `${extensionDestinationLabel(extension.manifest.category, t)}. ${sources.length ? t("settings.extensions.usesOnlySources") : t("settings.extensions.needsNoSetup")}`}
                   </div>
                   {sources.length ? (
                     <div className="flex flex-wrap gap-2">
@@ -1176,8 +1194,8 @@ function ExtensionInstallDialog({ busy, extension, onCancel, onConfirm }: {
                 </ExtensionDisclosureSection>
               )}
               {pending && !invalid ? (
-                <ExtensionDisclosureSection title="New local revision">
-                  <div className="text-sm text-secondary">Octopus found a new local package revision. Review this exact version before installing it.</div>
+                <ExtensionDisclosureSection title={t("settings.extensions.newLocalRevision")}>
+                  <div className="text-sm text-secondary">{t("settings.extensions.newRevisionBody")}</div>
                   <div className="min-w-0 truncate font-mono text-xs text-tertiary" title={extension.sourceDigest}>{extension.sourceDigest}</div>
                 </ExtensionDisclosureSection>
               ) : null}
@@ -1187,11 +1205,11 @@ function ExtensionInstallDialog({ busy, extension, onCancel, onConfirm }: {
             <OcButton className="w-full justify-center rounded-full! px-5 py-2 text-base" disabled={busy || invalid} onClick={onConfirm} size="md" variant="primary">
               <span className="flex items-center gap-2">
                 {busy ? <OctopusSpinner className="icon-xs" /> : null}
-                {busy ? updating ? `Updating ${name}` : `Installing ${name}` : updating ? `Update ${name}` : `Install ${name}`}
+                {busy ? updating ? t("settings.extensions.updatingNamed", { name }) : t("settings.extensions.installingNamed", { name }) : updating ? t("settings.extensions.updateNamed", { name }) : t("settings.extensions.installNamed", { name })}
               </span>
             </OcButton>
             {pending ? (
-              <OcButton className="w-full justify-center rounded-full! px-5 py-2 text-base" disabled={busy} onClick={onCancel} size="md" variant="ghost">Dismiss</OcButton>
+              <OcButton className="w-full justify-center rounded-full! px-5 py-2 text-base" disabled={busy} onClick={onCancel} size="md" variant="ghost">{t("settings.extensions.dismiss")}</OcButton>
             ) : null}
           </div>
         </ExtensionDialogFrame>
@@ -1206,26 +1224,27 @@ function ExtensionReadyDialog({ extension, onClose, onOpenDestination, onViewDet
   onOpenDestination: (destination: ClientExtensionDestination) => void;
   onViewDetails: (id: string) => void;
 }) {
+  const t = useTranslate();
   const titleId = useId();
   const destination = extension ? clientExtensionDestination(extension) : null;
   return (
     <OcDialog ariaLabelledBy={titleId} onClose={onClose} open={Boolean(extension)} size="setup">
       {extension ? (
         <div className="relative flex max-h-full flex-col overflow-hidden">
-          <OcIconButton appearance="dialog-close" className="absolute top-5 right-5" glyph="close" label="Close" onClick={onClose} />
+          <OcIconButton appearance="dialog-close" className="absolute top-5 right-5" glyph="close" label={t("settings.extensions.close")} onClick={onClose} />
           <div className="flex shrink-0 flex-col items-center gap-4 px-6 pt-9 pb-6">
             <ConnectLogoRow>
               <ExtensionVisual className="size-14 rounded-xl border border-default shadow-sm" extension={extension} size={26} />
             </ConnectLogoRow>
             <div className="flex flex-col items-center gap-1 text-center">
-              <h2 className="m-0 text-lg leading-6 font-semibold text-default" id={titleId}>{extension.manifest.name} is ready</h2>
-              <div className="max-w-[432px] text-sm leading-5 text-secondary">{extensionReadyCopy(extension.manifest.category)}</div>
+              <h2 className="m-0 text-lg leading-6 font-semibold text-default" id={titleId}>{t("settings.extensions.readyTitle", { name: extension.manifest.name })}</h2>
+              <div className="max-w-[432px] text-sm leading-5 text-secondary">{extensionReadyCopy(extension.manifest.category, t)}</div>
             </div>
           </div>
           <div className="flex h-[84px] shrink-0 items-center justify-end gap-2 bg-surface-elevated-secondary px-6 py-6">
-            <OcButton className="h-9 rounded-xl! px-3 py-2 text-sm leading-5" onClick={() => onViewDetails(extension.manifest.id)} variant="outline">View details</OcButton>
+            <OcButton className="h-9 rounded-xl! px-3 py-2 text-sm leading-5" onClick={() => onViewDetails(extension.manifest.id)} variant="outline">{t("settings.extensions.viewDetails")}</OcButton>
             {destination ? (
-              <OcButton className="h-9 rounded-xl! px-3 py-2 text-sm leading-5" onClick={() => onOpenDestination(destination)} variant="primary">{extensionOpenLabel(extension)}</OcButton>
+              <OcButton className="h-9 rounded-xl! px-3 py-2 text-sm leading-5" onClick={() => onOpenDestination(destination)} variant="primary">{extensionOpenLabel(extension, t)}</OcButton>
             ) : null}
           </div>
         </div>
@@ -1271,6 +1290,7 @@ function ExtensionDevicePicker({ source, busy, value, onChange }: {
   value: string;
   onChange: (id: string) => void;
 }) {
+  const t = useTranslate();
   const access = useMediaPermission(source.device);
   const { devices, error } = useMediaDevices(access.canCapture ? "all" : "off");
   const kind = source.device === "camera" ? "videoinput" : "audioinput";
@@ -1286,7 +1306,7 @@ function ExtensionDevicePicker({ source, busy, value, onChange }: {
           label={source.label}
           onChange={onChange}
           options={candidates.map((item, index) => ({ value: item.deviceId, label: item.label || `${source.device} ${index + 1}` }))}
-          placeholder={`Choose ${source.device}`}
+          placeholder={t("settings.extensions.chooseDevice", { device: source.device })}
           showLabel={false}
           stretch
           value={value}
@@ -1298,14 +1318,14 @@ function ExtensionDevicePicker({ source, busy, value, onChange }: {
   );
 }
 
-function rankExtensions(extensions: ClientExtensionRecord[], query: string): ClientExtensionRecord[] {
+function rankExtensions(extensions: ClientExtensionRecord[], query: string, t: Translate): ClientExtensionRecord[] {
   const needle = normalizeSearch(query);
   if (!needle) return extensions;
   return extensions
     .flatMap((extension) => {
       const name = normalizeSearch(extension.manifest.name);
       const id = normalizeSearch(extension.manifest.id);
-      const text = normalizeSearch(`${extension.manifest.description} ${extension.manifest.developer} ${CATEGORY_COPY[extension.manifest.category].title}`);
+      const text = normalizeSearch(`${extension.manifest.description} ${extension.manifest.developer} ${t(CATEGORY_COPY[extension.manifest.category].titleKey)}`);
       const score = name === needle
         ? 0
         : name.startsWith(needle)
@@ -1356,39 +1376,39 @@ export function clientExtensionDestination(extension: ClientExtensionRecord): Cl
   return { kind: "surface", surfaceId: contribution.kind === "builtin" ? contribution.surface_id : contribution.document.id };
 }
 
-function extensionOpenLabel(extension: ClientExtensionRecord): string {
-  if (extension.manifest.category === "widget") return "Go to Home";
-  if (extension.manifest.category === "input") return "Open settings";
-  return `Open ${extension.manifest.name}`;
+function extensionOpenLabel(extension: ClientExtensionRecord, t: Translate): string {
+  if (extension.manifest.category === "widget") return t("settings.extensions.goToHome");
+  if (extension.manifest.category === "input") return t("settings.extensions.openSettings");
+  return t("settings.extensions.openNamed", { name: extension.manifest.name });
 }
 
-function extensionReadyCopy(category: ClientExtensionCategory): string {
-  if (category === "widget") return "It is on Home now. Move it or hide it there whenever you like.";
-  if (category === "tab") return "Find it in the sidebar. You can always hide it from Settings.";
-  if (category === "input") return "It works alongside the controls you already use.";
-  return "It waits until Octopus recognizes the matching problem.";
+function extensionReadyCopy(category: ClientExtensionCategory, t: Translate): string {
+  if (category === "widget") return t("settings.extensions.readyWidget");
+  if (category === "tab") return t("settings.extensions.readyTab");
+  if (category === "input") return t("settings.extensions.readyInput");
+  return t("settings.extensions.readyRepair");
 }
 
-function extensionSourceSummary(extension: ClientExtensionRecord, source: ClientExtensionSource): string {
+function extensionSourceSummary(extension: ClientExtensionRecord, source: ClientExtensionSource, t: Translate): string {
   const configuration = extension.sourceConfiguration[source.id];
-  const missing = source.required ? "Required · not configured" : "Optional · not configured";
+  const missing = source.required ? t("settings.extensions.requiredUnconfigured") : t("settings.extensions.optionalUnconfigured");
   if (source.kind === "filesystem") return configuration?.path || missing;
-  if (source.kind === "credential") return extension.credentials[source.id] ? `Saved · sent only to ${credentialHost(source.origin)}` : missing;
-  return configuration?.device_id || `${source.device} · system default`;
+  if (source.kind === "credential") return extension.credentials[source.id] ? t("settings.extensions.savedSentTo", { host: credentialHost(source.origin) }) : missing;
+  return configuration?.device_id || t("settings.extensions.systemDefault", { device: source.device });
 }
 
-function extensionCategoryLabel(category: ClientExtensionCategory): string {
-  if (category === "widget") return "Widget";
-  if (category === "tab") return "Tab or panel";
-  if (category === "input") return "Input";
-  return "Repair";
+function extensionCategoryLabel(category: ClientExtensionCategory, t: Translate): string {
+  if (category === "widget") return t("settings.extensions.categoryWidget");
+  if (category === "tab") return t("settings.extensions.categoryTab");
+  if (category === "input") return t("settings.extensions.categoryInput");
+  return t("settings.extensions.categoryRepair");
 }
 
-function extensionDestinationLabel(category: ClientExtensionCategory): string {
-  if (category === "widget") return "A Home widget";
-  if (category === "tab") return "A dedicated app space";
-  if (category === "input") return "A way to control the client";
-  return "A guided repair";
+function extensionDestinationLabel(category: ClientExtensionCategory, t: Translate): string {
+  if (category === "widget") return t("settings.extensions.destinationWidget");
+  if (category === "tab") return t("settings.extensions.destinationTab");
+  if (category === "input") return t("settings.extensions.destinationInput");
+  return t("settings.extensions.destinationRepair");
 }
 
 function credentialHost(origin: string): string {

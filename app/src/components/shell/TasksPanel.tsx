@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { OcMenuSurface } from "../../design-system/components";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 const PANEL_WIDTH_PX = 340;
 const PANEL_EDGE_PX = 8;
@@ -10,6 +11,7 @@ export function TasksPanel({ anchorRef, children, onClose }: {
   children: ReactNode;
   onClose: () => void;
 }) {
+  const t = useTranslate();
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -52,7 +54,7 @@ export function TasksPanel({ anchorRef, children, onClose }: {
 
   return createPortal(
     <OcMenuSurface
-      aria-label="Tasks"
+      aria-label={t("shell.sidebar.tasks")}
       className="tasks-panel"
       role="dialog"
       style={{ left: position?.left ?? 0, top: position?.top ?? 0, visibility: position ? undefined : "hidden", width: PANEL_WIDTH_PX }}

@@ -6,6 +6,8 @@ import { App } from "./App";
 import { WindowsApplicationFrame } from "./components/shell/WindowsApplicationMenu";
 import { RendererFailureBoundary } from "./RendererFailureBoundary";
 import { applyAppearance, useAppearance } from "./appearance";
+import { I18nProvider } from "./i18n/I18nProvider";
+import { applyDocumentLanguage } from "./i18n/language";
 import { octopusDiffThemeName, registerOctopusDiffThemes } from "./components/settings/octopusDiffThemes";
 import "./foundation.css";
 import "./owned-utilities.css";
@@ -19,6 +21,7 @@ import type { OctopusWindowState } from "./electron";
 import "@xterm/xterm/css/xterm.css";
 
 applyAppearance();
+applyDocumentLanguage();
 
 const pierreThemeRegistrationKey = Symbol.for("octopus.diff-themes.registered");
 const pierreThemeRegistry = globalThis as typeof globalThis & { [pierreThemeRegistrationKey]?: boolean };
@@ -64,9 +67,11 @@ const WindowFrame = windowTransport?.windowsTitlebarOverlay ? WindowsApplication
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <RendererFailureBoundary>
-      <PierreDiffWorkerProvider>
-        <WindowFrame><App /></WindowFrame>
-      </PierreDiffWorkerProvider>
+      <I18nProvider>
+        <PierreDiffWorkerProvider>
+          <WindowFrame><App /></WindowFrame>
+        </PierreDiffWorkerProvider>
+      </I18nProvider>
     </RendererFailureBoundary>
   </React.StrictMode>,
 );

@@ -275,6 +275,34 @@
         }
       },
       "additionalProperties": false
+    },
+    "localized": {
+      "type": "object",
+      "description": "Optional translations keyed by BCP 47 language tag. Canonical fields stay English and remain the fallback.",
+      "maxProperties": 32,
+      "propertyNames": { "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})*$" },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 96 },
+          "description": { "type": "string", "minLength": 1, "maxLength": 480 },
+          "components": {
+            "description": "Per-component reason translations, keyed by package id.",
+            "type": "object",
+            "maxProperties": 128,
+            "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+            "additionalProperties": {
+              "type": "object",
+              "required": ["reason"],
+              "properties": {
+                "reason": { "type": "string", "minLength": 1, "maxLength": 240 }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
     }
   },
   "additionalProperties": false,

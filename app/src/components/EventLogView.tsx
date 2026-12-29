@@ -7,6 +7,8 @@ import { Glyph } from "./IconGlyphs";
 import { JsonPanel } from "./JsonPanel";
 import { SurfaceCopyButton } from "./SurfaceCopyButton";
 import { appToast } from "../toasts";
+import { useTranslate } from "../i18n/I18nProvider";
+import { errorText } from "../errorText";
 import { TopBar } from "./TopBar";
 import type { OctopusClientAccessProfile } from "../electron";
 import {
@@ -84,6 +86,7 @@ type Props = {
 };
 
 export function EventLogView({ accessProfile, focusedMovement, onClearMovement, onQueryChange, placeholder, query, searchFocusTick, title, titleInWindowChrome = false }: Props) {
+  const t = useTranslate();
   const generation = useProjectionGeneration();
   const [interfaceFilter, setInterfaceFilter] = useState(ALL);
   const [environmentFilter, setEnvironmentFilter] = useState(ALL);
@@ -265,15 +268,15 @@ export function EventLogView({ accessProfile, focusedMovement, onClearMovement, 
           <div className="eventlog-toolbar">
             <div className="eventlog-filters">
               {focusedMovement ? (
-                <button className="eventlog-filter" onClick={clearFilters} title="Clear movement filter and show all movements" type="button">
-                  <span>Movement #{focusedMovement.sequence}</span><Glyph name="close" size={14} />
+                <button className="eventlog-filter" onClick={clearFilters} title={t("events.clearFilterTitle")} type="button">
+                  <span>{t("events.focusedMovement", { sequence: String(focusedMovement.sequence) })}</span><Glyph name="close" size={14} />
                 </button>
               ) : null}
-              <FilterSelect label="Interface" value={interfaceFilter} options={interfaceOptions} onChange={setInterfaceFilter} />
-              <FilterSelect label="Environment" value={environmentFilter} options={environmentOptions} onChange={setEnvironmentFilter} />
-              <FilterSelect label="Type" value={typeFilter} options={typeOptions} onChange={setTypeFilter} />
+              <FilterSelect label={t("events.filterInterface")} value={interfaceFilter} options={interfaceOptions} onChange={setInterfaceFilter} />
+              <FilterSelect label={t("events.filterEnvironment")} value={environmentFilter} options={environmentOptions} onChange={setEnvironmentFilter} />
+              <FilterSelect label={t("events.filterType")} value={typeFilter} options={typeOptions} onChange={setTypeFilter} />
               {focusedMovement || searchQuery || interfaceFilter !== ALL || environmentFilter !== ALL || typeFilter !== ALL ? (
-                <button className="eventlog-filter" onClick={clearFilters} type="button">Show all movements</button>
+                <button className="eventlog-filter" onClick={clearFilters} type="button">{t("events.showAllMovements")}</button>
               ) : null}
             </div>
             {newMovements > 0 ? (
@@ -281,12 +284,12 @@ export function EventLogView({ accessProfile, focusedMovement, onClearMovement, 
                 setExpandedId("");
                 setScrolled(false);
                 if (bodyRef.current) bodyRef.current.scrollTop = 0;
-              }}>{newMovements} new movements</button>
+              }}>{t(newMovements === 1 ? "events.newMovements_one" : "events.newMovements_other", { count: newMovements })}</button>
             ) : null}
             <span className="eventlog-count">
               {visibleRows.length === rows.length
-                ? `${rows.length} / ${total} movements`
-                : `${visibleRows.length} filtered / ${rows.length} loaded`}
+                ? t("events.countLoaded", { shown: rows.length, total })
+                : t("events.countFiltered", { shown: visibleRows.length, loaded: rows.length })}
             </span>
           </div>
         )}
@@ -295,45 +298,47 @@ export function EventLogView({ accessProfile, focusedMovement, onClearMovement, 
         {!projectionAvailable ? (
           <section className="workspace-empty">
             <Glyph name="metrics" size={28} />
-            <strong>Projection bridge unavailable</strong>
-            <span>The event log reads the movement ledger through the desktop app</span>
+            <strong>{t("events.bridgeUnavailable")}</strong>
+            <span>{t("events.bridgeUnavailableDetail")}</span>
           </section>
         ) : movements.phase === "initial-loading" && !movements.error ? (
-          <ProjectionResourceLoading label="Reading the movement ledger" />
+          <ProjectionResourceLoading label={t("events.readingLedger")} />
         ) : (
           <div className="eventlog-view">
             <div className="flex min-h-0 flex-col">
               {movements.error && loaded ? (
                 <ProjectionResourceIssue
                   className="m-3 mb-0"
-                  detail={movements.error}
+                  detail={errorText(movements.error, t)}
                   onRetry={movements.retry}
+                  rawDetail={movements.error}
                   retrying={movements.phase === "refreshing"}
-                  title="The movement ledger could not be refreshed"
+                  title={t("events.refreshFailed")}
                 />
               ) : null}
-              <div className="eventlog-table min-h-0 flex-1" role="table" aria-label="Movement ledger">
+              <div className="eventlog-table min-h-0 flex-1" role="table" aria-label={t("events.ledgerAria")}>
                 <div className="eventlog-head" role="row">
-                  <span>Time</span>
-                  <span>Artifact</span>
-                  <span>From → To</span>
-                  <span>Environment</span>
-                  <span>Type</span>
+                  <span>{t("events.columnTime")}</span>
+                  <span>{t("events.columnArtifact")}</span>
+                  <span>{t("events.columnRoute")}</span>
+                  <span>{t("events.columnEnvironment")}</span>
+                  <span>{t("events.columnType")}</span>
                 </div>
                 <div className="eventlog-body" ref={bodyRef} onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}>
                   {movements.data === null ? (
                     <ProjectionResourceFailure
                       className="min-h-40"
-                      detail={movements.error}
+                      detail={errorText(movements.error, t)}
                       onRetry={movements.retry}
+                      rawDetail={movements.error}
                       retrying={movements.phase === "initial-loading"}
-                      title="Unable to load the movement ledger"
+                      title={t("events.loadFailed")}
                     />
                   ) : visibleRows.length === 0 ? (
                     <div className="eventlog-empty">
                       {rows.length === 0
-                        ? "No movements are recorded on the ledger yet. The system is alive when artifacts move."
-                        : "No movements match the current filters."}
+                        ? t("events.ledgerEmpty")
+                        : t("events.noMatches")}
                     </div>
                   ) : visibleRows.map(({ row, key }) => (
                     <MovementRowView
@@ -346,12 +351,12 @@ export function EventLogView({ accessProfile, focusedMovement, onClearMovement, 
                   ))}
                   {loaded && nextBeforeSeq !== null ? (
                     <button className="eventlog-load-more" onClick={() => setBeforeSeq(nextBeforeSeq)} type="button">
-                      Show older movements
+                      {t("events.showOlder")}
                     </button>
                   ) : null}
                   {loaded && beforeSeq !== null ? (
                     <button className="eventlog-load-more" onClick={() => setBeforeSeq(null)} type="button">
-                      Back to latest movements
+                      {t("events.backToLatest")}
                     </button>
                   ) : null}
                 </div>
@@ -391,6 +396,7 @@ function MovementRowView({
   payload?: PayloadPreview;
   onToggle: () => void;
 }) {
+  const t = useTranslate();
   const failed = movementStatus(row) === "failed";
   return (
     <article className={`eventlog-row ${expanded ? "is-expanded" : ""} ${failed ? "is-failed" : ""}`}>
@@ -402,8 +408,8 @@ function MovementRowView({
         <span className="eventlog-artifact">
           <Glyph className="eventlog-artifact-glyph" name="sites" size={15} />
           <span>
-            <strong>{row.artifact_label || row.artifact_id || "movement"}</strong>
-            <small>{row.blob_size !== null ? formatBytes(row.blob_size) : row.content_hash ? shortId(row.content_hash, 8, 4) : "no payload reference"}</small>
+            <strong>{row.artifact_label || row.artifact_id || t("events.movementFallback")}</strong>
+            <small>{row.blob_size !== null ? formatBytes(row.blob_size) : row.content_hash ? shortId(row.content_hash, 8, 4) : t("events.noPayloadReference")}</small>
           </span>
         </span>
         <span className="eventlog-route">
@@ -412,23 +418,23 @@ function MovementRowView({
           <EndpointCell endpoint={row.to} />
         </span>
         <span className="eventlog-environment">{row.raw_ee_id || "—"}</span>
-        <span className="eventlog-kind"><em>{row.kind || "movement"}</em></span>
+        <span className="eventlog-kind"><em>{row.kind || t("events.movementFallback")}</em></span>
       </button>
 
       {expanded ? (
         <div className="eventlog-detail">
           <div className="eventlog-pane">
             <div className="eventlog-pane-head">
-              <span>Movement</span>
+              <span>{t("events.paneMovement")}</span>
             </div>
-            <JsonPanel value={row.raw} preClassName="eventlog-json" copyLabel="Copy movement JSON" />
+            <JsonPanel value={row.raw} preClassName="eventlog-json" copyLabel={t("events.copyMovementJson")} />
           </div>
           <div className="eventlog-pane">
             <div className="eventlog-pane-head">
-              <span>File</span>
+              <span>{t("events.paneFile")}</span>
             </div>
             {row.blob_path ? (
-              <SurfaceCopyButton className="eventlog-file-copy" label="Copy blob path" value={row.blob_path} />
+              <SurfaceCopyButton className="eventlog-file-copy" label={t("events.copyBlobPath")} value={row.blob_path} />
             ) : null}
             <FilePane row={row} payload={payload} />
           </div>
@@ -439,8 +445,9 @@ function MovementRowView({
 }
 
 function FilePane({ row, payload }: { row: MovementRow; payload?: PayloadPreview }) {
+  const t = useTranslate();
   if (!row.blob_path) {
-    return <div className="eventlog-pane-empty">The movement carries no payload reference.</div>;
+    return <div className="eventlog-pane-empty">{t("events.noPayload")}</div>;
   }
   const reference = jsonText({
     artifact_id: row.artifact_id,
@@ -463,7 +470,7 @@ function FilePane({ row, payload }: { row: MovementRow; payload?: PayloadPreview
     return (
       <>
         <pre>{reference}</pre>
-        <div className="eventlog-pane-empty">The blob is not resolvable from this client (movement recorded elsewhere).</div>
+        <div className="eventlog-pane-empty">{t("events.blobUnresolvable")}</div>
       </>
     );
   }
@@ -471,16 +478,17 @@ function FilePane({ row, payload }: { row: MovementRow; payload?: PayloadPreview
     <>
       <pre>{reference}</pre>
       {payload.binary ? (
-        <div className="eventlog-pane-empty">Binary payload · {formatBytes(payload.size)}</div>
+        <div className="eventlog-pane-empty">{t("events.binaryPayload", { size: formatBytes(payload.size) })}</div>
       ) : (
-        <pre className="eventlog-payload">{payload.text}{payload.truncated ? "\n… (truncated preview)" : ""}</pre>
+        <pre className="eventlog-payload">{payload.text}{payload.truncated ? `\n${t("events.truncatedPreview")}` : ""}</pre>
       )}
     </>
   );
 }
 
 function EndpointCell({ endpoint }: { endpoint: MovementEndpoint }) {
-  if (!endpoint.id) return <span className="eventlog-endpoint"><strong>unknown</strong></span>;
+  const t = useTranslate();
+  if (!endpoint.id) return <span className="eventlog-endpoint"><strong>{t("events.endpointUnknown")}</strong></span>;
 
   return (
     <span className="eventlog-endpoint">
@@ -501,11 +509,12 @@ function FilterSelect({
   options: string[];
   onChange: (value: string) => void;
 }) {
+  const t = useTranslate();
   return (
     <label className="eventlog-filter">
       <span>{label}</span>
       <select value={value} onChange={(event) => onChange(event.target.value)}>
-        <option value={ALL}>{ALL}</option>
+        <option value={ALL}>{t("events.filterAll")}</option>
         {options.map((option) => (
           <option value={option} key={option}>{option}</option>
         ))}

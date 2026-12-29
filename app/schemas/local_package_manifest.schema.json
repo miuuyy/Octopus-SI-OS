@@ -73,6 +73,34 @@
         "icon": {
           "type": "string",
           "maxLength": 64
+        },
+        "localized": {
+          "type": "object",
+          "description": "Optional display translations keyed by BCP 47 language tag. The canonical display fields stay English and remain the fallback.",
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{2,8})*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "name",
+              "description"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 480
+              }
+            },
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false

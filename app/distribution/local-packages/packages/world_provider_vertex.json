@@ -11,7 +11,13 @@
     "description": "Gemini models billed to your Google Cloud project through Vertex AI.",
     "developer": "Google",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Google Vertex AI",
+        "description": "通过 Vertex AI 使用计入你的 Google Cloud 项目的 Gemini 模型。"
+      }
+    }
   },
   "members": [
     {

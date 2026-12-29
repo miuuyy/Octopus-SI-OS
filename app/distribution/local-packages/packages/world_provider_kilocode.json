@@ -11,7 +11,13 @@
     "description": "Models through the Kilo gateway and a Kilo API key.",
     "developer": "Kilo Code",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Kilo Gateway",
+        "description": "通过 Kilo 网关和 Kilo API Key 使用模型。"
+      }
+    }
   },
   "members": [
     {

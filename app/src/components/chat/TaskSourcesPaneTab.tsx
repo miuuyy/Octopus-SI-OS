@@ -2,12 +2,14 @@ import { openArtifactInFiles } from "../files/FilesPaneNavigation";
 import type { FilesOpenTarget } from "../files/types";
 import type { ArtifactReference } from "../artifacts/types";
 import { Glyph } from "../IconGlyphs";
+import { useTranslate } from "../../i18n/I18nProvider";
 import type { TaskSourceRow } from "./taskSourcesPane";
 
 export function TaskSourcesPaneTab({ sources, onOpenFiles }: { sources: TaskSourceRow[]; onOpenFiles: (target: FilesOpenTarget) => void }) {
+  const t = useTranslate();
   return (
     <div className="task-sources-panel">
-      <ul aria-label="Sources">
+      <ul aria-label={t("chat.taskSourcesPaneTab.sources")}>
         {sources.map((source) => (
           <li key={source.id}>
             {source.reference ? (

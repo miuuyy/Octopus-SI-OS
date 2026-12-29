@@ -75,6 +75,37 @@ test("topology retains ordered joins, focused details, refusal rows and input da
   console.log(JSON.stringify({ name: "topology-artifact-summary-payload", equivalentOutput: true, beforeBytes, afterBytes }));
 });
 
+let catalogCache = null;
+function englishCatalogModule() {
+  if (catalogCache) return catalogCache;
+  const filename = path.join(app, "src/i18n/catalog.ts");
+  const compiled = ts.transpileModule(fs.readFileSync(filename, "utf8"), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const module = { exports: {} };
+  Function("exports", "require", "module", compiled)(module.exports, require, module);
+  catalogCache = module.exports;
+  return catalogCache;
+}
+let statusTextCache = null;
+function statusTextModule() {
+  if (statusTextCache) return statusTextCache;
+  const filename = path.join(app, "src/statusText.ts");
+  const compiled = ts.transpileModule(fs.readFileSync(filename, "utf8"), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const module = { exports: {} };
+  Function("require", "module", "exports", compiled)((id) => id.endsWith("i18n/catalog") ? englishCatalogModule() : {}, module, module.exports);
+  statusTextCache = module.exports;
+  return statusTextCache;
+}
+
+function englishI18nStub() {
+  const format = (key, params) => {
+    const template = englishCatalogModule().catalogs.en[key];
+    if (!template) return key;
+    if (!params) return template;
+    return template.replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match));
+  };
+  return { useTranslate: () => format, useI18n: () => ({ locale: "en", t: format }) };
+}
+
 test("60 voice parent updates preserve topology output and skip unrelated stage renders", async () => {
   const React = require("react"), { createRoot } = require("react-dom/client"), { JSDOM } = require("jsdom");
   const baseline = process.argv.includes("--baseline") ? process.argv[process.argv.indexOf("--baseline") + 1] : null;
@@ -95,7 +126,11 @@ test("60 voice parent updates preserve topology output and skip unrelated stage 
       "./ArtifactTransferAnimation": { SystemArtifactTransfers: () => null, useArtifactTransferFeed: () => { renders++; return { feed: {}, error: "" }; } },
     };
     const native = createRequire(path.join(app, "src/components/TopologyStage.tsx"));
-    Function("require", "module", "exports", code)(id => Object.hasOwn(mocks, id) ? mocks[id] : native(id), module, module.exports);
+    Function("require", "module", "exports", code)(id => Object.hasOwn(mocks, id) ? mocks[id]
+      : id.endsWith("i18n/I18nProvider") ? englishI18nStub()
+      : id.endsWith("i18n/catalog") ? englishCatalogModule()
+      : id.endsWith("statusText") ? statusTextModule()
+      : native(id), module, module.exports);
     const Stage = module.exports.TopologyStage, root = createRoot(document.getElementById("root"));
     let query = "";
     const Parent = ({ voice }) => React.createElement("div", { "data-voice-level": voice }, React.createElement(Stage, {

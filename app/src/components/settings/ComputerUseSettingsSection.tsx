@@ -6,6 +6,8 @@ import { useWindowsComputerUse } from "../shell/WindowsComputerUse";
 import { SettingsHeading } from "./SettingsHeading";
 import { SavedApplicationPermissionsSection } from "./SavedPermissionsSection";
 import { settingsTargetProps } from "./settingsCatalog";
+import { useTranslate } from "../../i18n/I18nProvider";
+import { errorText } from "../../errorText";
 
 type ComputerUseStatus = { enabled: boolean; ready: boolean; permissions: Array<{ kind: "screen_capture" | "accessibility"; status: string }> };
 
@@ -14,6 +16,7 @@ export function ComputerUseSettingsSection() {
 }
 
 function WindowsComputerUseSettings() {
+  const t = useTranslate();
   const control = useWindowsComputerUse();
   const [removingId, setRemovingId] = useState("");
   const status = control?.status;
@@ -24,51 +27,52 @@ function WindowsComputerUseSettings() {
     if (send) void send({ operation: "status" });
   }, [send]);
   return <section className="settings-section">
-    <SettingsHeading title="Computer use" description="Let Octopus open Windows apps, see their windows and use the mouse and keyboard in the foreground." />
-    <OcGroup title="Control">
+    <SettingsHeading title={t("settings.computerUse.title")} description={t("settings.computerUse.windowsDescription")} />
+    <OcGroup title={t("settings.computerUse.controlGroup")}>
       <OcCard {...settingsTargetProps("computer-use.setup")}>
-        <OcSettingsRow label={<span className="flex items-center gap-3"><Glyph name="desktop" size={20} />Any App</span>}
-          description="Turn this on, then ask Home or a task with Desktop Session to work in an app. Review requests to open an app or control its windows in that task."
-          control={<OcSwitch label="Enable Computer use" checked={status?.enabled ?? false} disabled={busy || !status}
+        <OcSettingsRow label={<span className="flex items-center gap-3"><Glyph name="desktop" size={20} />{t("settings.computerUse.anyApp")}</span>}
+          description={t("settings.computerUse.windowsAnyAppDescription")}
+          control={<OcSwitch label={t("settings.computerUse.enable")} checked={status?.enabled ?? false} disabled={busy || !status}
             onCheckedChange={enabled => void send?.({ operation: enabled ? "enable" : "disable" })} />} />
-        {status?.enabled ? <OcSettingsRow label="Stop computer use"
-          description="Press Esc or choose Stop to turn off computer control. Turn it back on here when you are ready. Saved permissions stay in place."
+        {status?.enabled ? <OcSettingsRow label={t("settings.computerUse.stopLabel")}
+          description={t("settings.computerUse.stopDescription")}
           control={<OcButton tone="danger" variant="secondary" disabled={control?.busy === "stop"}
-            onClick={() => void send?.({ operation: "stop" })}>Stop</OcButton>} /> : null}
-        {!control || control.error ? <OcSettingsRow label={status ? "Check computer use" : "Computer use unavailable"}
-          description={<span role="alert">{control?.error || "Open Computer use in the Live window."}</span>}
+            onClick={() => void send?.({ operation: "stop" })}>{t("settings.computerUse.stopAction")}</OcButton>} /> : null}
+        {!control || control.error ? <OcSettingsRow label={status ? t("settings.computerUse.windowsCheckLabel") : t("settings.computerUse.windowsUnavailableLabel")}
+          description={<span role="alert" title={control?.error || undefined}>{control?.error ? errorText(control.error, t) : t("settings.computerUse.windowsOpenInLive")}</span>}
           control={control ? <div className="settings-inline-actions">
-            {!status ? <OcButton onClick={control.openDrivers} variant="secondary">Drivers</OcButton> : null}
-            <OcButton disabled={busy} onClick={() => void control.send({ operation: "status" })} variant="ghost">Check status</OcButton>
+            {!status ? <OcButton onClick={control.openDrivers} variant="secondary">{t("settings.computerUse.windowsDrivers")}</OcButton> : null}
+            <OcButton disabled={busy} onClick={() => void control.send({ operation: "status" })} variant="ghost">{t("settings.computerUse.tryAgain")}</OcButton>
           </div> : undefined} /> : null}
       </OcCard>
     </OcGroup>
-    <OcGroup title="Always-allowed apps" description="Remove an app to ask again the next time Octopus needs access.">
+    <OcGroup title={t("settings.permissions.appGroup")} description={t("settings.permissions.appGroupDescription")}>
       <OcCard {...settingsTargetProps("access.application-permissions")}>
-        {!status ? !control || control.error ? <OcSettingsRow label="Application permissions unavailable" /> : <OcLoadingRows label="Loading apps…" />
-          : status.saved.length === 0 ? <OcSettingsRow label="None yet" />
+        {!status ? !control || control.error ? <OcSettingsRow label={t("settings.permissions.appUnavailable")} /> : <OcLoadingRows label={t("settings.permissions.appLoading")} />
+          : status.saved.length === 0 ? <OcSettingsRow label={t("settings.permissions.appEmpty")} />
           : status.saved.map(app => <OcSettingsRow key={app.appId} label={<bdi>{app.name}</bdi>}
-            description={<>{app.permissions.map(permission => permission === "launch" ? "Open app" : "View and control windows").join(" · ")}
+            description={<>{app.permissions.map(permission => t(permission === "launch" ? "settings.computerUse.permissionLaunch" : "settings.computerUse.permissionWindows")).join(" · ")}
               <bdi className="block break-all">{app.path}</bdi></>}
-            control={<OcButton disabled={busy} onClick={() => setRemovingId(app.appId)} variant="ghost">Remove</OcButton>} />)}
+            control={<OcButton disabled={busy} onClick={() => setRemovingId(app.appId)} variant="ghost">{t("common.remove")}</OcButton>} />)}
       </OcCard>
     </OcGroup>
     <OcDialog open={Boolean(removing)} onClose={() => { if (!busy) setRemovingId(""); }} size="compact" busy={busy}>
-      <OcDialogHeader title={`Remove “${removing?.name ?? ""}” from always-allowed apps?`}
-        description="This removes all saved permissions for this app." />
+      <OcDialogHeader title={t("settings.permissions.removeAppTitle", { name: removing?.name ?? "" })}
+        description={t("settings.permissions.windowsRemoveAppDescription")} />
       <OcDialogFooter>
-        <OcButton disabled={busy} onClick={() => setRemovingId("")} variant="ghost">Cancel</OcButton>
+        <OcButton disabled={busy} onClick={() => setRemovingId("")} variant="ghost">{t("common.cancel")}</OcButton>
         <OcButton disabled={busy || !removing} tone="danger" variant="primary" onClick={() => {
           if (!removing) return;
           setRemovingId("");
           void send?.({ operation: "revoke", appId: removing.appId });
-        }}>Remove</OcButton>
+        }}>{t("common.remove")}</OcButton>
       </OcDialogFooter>
     </OcDialog>
   </section>;
 }
 
 function MacComputerUseSettings() {
+  const t = useTranslate();
   const [status, setStatus] = useState<ComputerUseStatus | null>(null);
   const [error, setError] = useState<{ title: string; detail: string } | null>(null);
   const [readError, setReadError] = useState("");
@@ -115,24 +119,24 @@ function MacComputerUseSettings() {
   }
 
   return <section className="settings-section">
-    <SettingsHeading title="Computer use" description="Manage how Octopus uses other applications on your computer." />
-    <OcGroup title="Control">
+    <SettingsHeading title={t("settings.computerUse.title")} description={t("settings.computerUse.description")} />
+    <OcGroup title={t("settings.computerUse.controlGroup")}>
       <OcCard {...settingsTargetProps("computer-use.setup")}>
-        <OcSettingsRow label={<span className="flex items-center gap-3"><Glyph name="desktop" size={20} />Any App</span>}
-          description="Let Octopus use apps on your computer. You choose which apps it can access."
+        <OcSettingsRow label={<span className="flex items-center gap-3"><Glyph name="desktop" size={20} />{t("settings.computerUse.anyApp")}</span>}
+          description={t("settings.computerUse.anyAppDescription")}
           control={<div className="settings-inline-actions">
-            <OcSwitch label="Enable Computer use" checked={status?.enabled ?? false} disabled={busy || !status} onCheckedChange={enabled => void configure(enabled)} />
+            <OcSwitch label={t("settings.computerUse.enable")} checked={status?.enabled ?? false} disabled={busy || !status} onCheckedChange={enabled => void configure(enabled)} />
           </div>} />
-        {status?.enabled ? <OcSettingsRow label="macOS permissions" description={status.ready ? "Screen Recording and Accessibility are allowed. Each task checks its own access and may ask for Automation to show app previews." : "Allow Screen Recording and Accessibility before starting a task."}
-          control={<OcButton disabled={busy} onClick={() => void configure()} variant="secondary">{busy ? "Opening…" : "Manage"}</OcButton>} /> : null}
+        {status?.enabled ? <OcSettingsRow label={t("settings.computerUse.permissions")} description={status.ready ? t("settings.computerUse.permissionsReady") : t("settings.computerUse.permissionsNeeded")}
+          control={<OcButton disabled={busy} onClick={() => void configure()} variant="secondary">{busy ? t("settings.computerUse.opening") : t("settings.computerUse.manage")}</OcButton>} /> : null}
         {status?.permissions.map(permission => <OcSettingsRow key={permission.kind}
-          label={permission.kind === "screen_capture" ? "Screen Recording" : "Accessibility"}
-          control={<OcStatus label={permission.status === "granted" ? "Allowed" : "Off"} tone={permission.status === "granted" ? "success" : "muted"} />} />)}
+          label={permission.kind === "screen_capture" ? t("settings.computerUse.screenRecording") : t("settings.computerUse.accessibility")}
+          control={<OcStatus label={permission.status === "granted" ? t("settings.computerUse.allowed") : t("settings.computerUse.off")} tone={permission.status === "granted" ? "success" : "muted"} />} />)}
       </OcCard>
       {error || readError ? <div className="px-3 text-sm text-token-description-foreground" role="alert">
-        <p>{error?.title ?? "Computer use is unavailable."}</p>
-        <details><summary>Error details</summary>{error ? <p>{error.detail}</p> : null}{readError ? <p>{readError}</p> : null}</details>
-        <OcButton disabled={busy} onClick={() => { setError(null); setRevision(value => value + 1); }} variant="ghost" size="sm">Check status</OcButton></div> : null}
+        <p>{error?.title ?? t("settings.computerUse.unavailable")}</p>
+        <details><summary>{t("settings.computerUse.errorDetails")}</summary>{error ? <p title={error.detail}>{errorText(error.detail, t)}</p> : null}{readError ? <p title={readError}>{errorText(readError, t)}</p> : null}</details>
+        <OcButton disabled={busy} onClick={() => { setError(null); setRevision(value => value + 1); }} variant="ghost" size="sm">{t("settings.computerUse.tryAgain")}</OcButton></div> : null}
     </OcGroup>
     <SavedApplicationPermissionsSection />
   </section>;

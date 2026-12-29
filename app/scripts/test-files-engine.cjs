@@ -29,7 +29,9 @@ function evaluate(source, filename, dependencies = {}, globals = {}) {
   }).outputText;
   const module = { exports: {} }, localRequire = require("node:module").createRequire(filename);
   Function("module", "exports", "require", ...Object.keys(globals), code)(module, module.exports,
-    (name) => name in dependencies ? dependencies[name] : localRequire(name), ...Object.values(globals));
+    (name) => name in dependencies ? dependencies[name]
+      : name.endsWith("i18n/I18nProvider") ? { useTranslate: () => (key) => key, useI18n: () => ({ locale: "en", t: (key) => key }) }
+      : localRequire(name), ...Object.values(globals));
   return module.exports;
 }
 
@@ -291,6 +293,23 @@ test("editable adapter separates document identity, fresh callbacks, shared them
   } catch (error) { host.close(); throw error; }
 });
 
+let englishCatalogCache = null;
+function englishTranslator() {
+  if (!englishCatalogCache) {
+    const filename = path.join(app, "src/i18n/catalog.ts");
+    const code = ts.transpileModule(fs.readFileSync(filename, "utf8"), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const module = { exports: {} };
+    Function("exports", "require", "module", code)(module.exports, require, module);
+    englishCatalogCache = module.exports.catalogs.en;
+  }
+  return (key, params) => {
+    const template = englishCatalogCache[key];
+    if (!template) return key;
+    if (!params) return template;
+    return template.replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match));
+  };
+}
+
 function fileSaveHarness(options = {}) {
   const filename = path.join(app, "src/components/files/FilesView.tsx"), text = fs.readFileSync(filename, "utf8");
   const source = ts.createSourceFile(filename, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -331,6 +350,7 @@ function fileSaveHarness(options = {}) {
     readOsFile(request) { return new Promise((done, fail) => reads.push({ request, resolve: done, reject: fail })); },
   };
   const base = {
+    t: englishTranslator(),
     ...lifecycle, ...refs, paneKey, roots, window: { octopusTransport: transport },
     setFileLoadingState: (value) => { ui.loading = value; }, setFileError: (value) => { ui.error = value; }, failureMessage: (error) => error.message,
     artifactTarget: null, setArtifactRefreshGeneration: () => assert.fail("unexpected artifact refresh"),

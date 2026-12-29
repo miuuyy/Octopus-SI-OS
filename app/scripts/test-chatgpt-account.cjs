@@ -12,11 +12,36 @@ const signedIn = { signedIn: true, authType: "chatgpt", email: "first@example.te
 const signedOut = { ...signedIn, signedIn: false, authType: null, email: null, planType: null };
 const limit = { limitId: "core", limitName: "Core", primary: { usedPercent: 25, windowDurationMins: 300, resetsAt: 2000000000 }, secondary: null, credits: null, individualLimit: null, planType: "pro", rateLimitReachedType: null, spendControlReached: null };
 
+let catalogChunk = null;
+function catalogModule() {
+  if (catalogChunk) return catalogChunk;
+  const filename = path.join(__dirname, "../src/i18n/catalog.ts");
+  const output = ts.transpileModule(fs.readFileSync(filename, "utf8"), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const module = { exports: {} };
+  new Function("exports", "require", "module", output)(module.exports, require, module);
+  catalogChunk = module.exports;
+  return catalogChunk;
+}
+function i18nStub() {
+  const format = (key, params) => {
+    const template = catalogModule().catalogs.en[key];
+    if (!template) return key;
+    if (!params) return template;
+    return template.replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match));
+  };
+  return { useTranslate: () => format, useI18n: () => ({ locale: "en", t: format }) };
+}
+
 function loadTs(relative, imports = {}, extraSource = "") {
   const module = { exports: {} };
   const source = fs.readFileSync(path.join(__dirname, "../src", relative), "utf8") + extraSource;
   const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  new Function("module", "exports", "require", output)(module, module.exports, (name) => imports[name] ?? imports.$fallback?.(name) ?? (name.endsWith(".css") ? {} : require(name)));
+  new Function("module", "exports", "require", output)(module, module.exports, (name) => imports[name] ?? imports.$fallback?.(name)
+    ?? (name.endsWith("i18n/I18nProvider") ? i18nStub()
+    : name.endsWith("i18n/catalog") ? catalogModule()
+    : name.endsWith("i18n/language") ? { getInterfaceLanguage: () => "system", resolveInterfaceLocale: () => ({ locale: "en", language: "system" }),
+        setInterfaceLanguage: () => "system", applyDocumentLanguage: () => {}, useInterfaceLanguage: () => "system", interfaceLanguages: ["system", "en", "zh-Hans"] }
+    : name.endsWith(".css") ? {} : require(name)));
   return module.exports;
 }
 
@@ -446,21 +471,22 @@ test("client clears native signed-out identity and rejects stale reads and stale
 test("usage preserves multiple buckets, unknown windows, zero remaining and reset seconds", () => {
   const { accountUsageGroups, accountResetTime, accountRemainingLabel } = usageModel;
   const usage = { rateLimits: limit, rateLimitsByLimitId: { core: limit, extra: { ...limit, primary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: null } } }, observedAtMs: 1 };
-  const groups = accountUsageGroups(usage);
+  const translate = (key, params) => i18nStub().useTranslate()(key, params);
+  const groups = accountUsageGroups(usage, translate);
   assert.equal(groups.length, 2); assert.equal(groups[0].windows[0].remaining, 75);
   assert.equal(groups[0].windows[1].remaining, null); assert.equal(groups[1].windows[0].remaining, 0);
   assert.equal(groups[1].windows[0].label, "Weekly usage limit");
   assert.equal(groups[0].windows[0].label, "5 hour usage limit");
   assert.equal(groups[0].windows[1].reported, false);
-  assert.equal(accountRemainingLabel(75.3), "75% left");
-  assert.equal(accountRemainingLabel(null), "Unavailable");
+  assert.equal(accountRemainingLabel(75.3, translate), "75% left");
+  assert.equal(accountRemainingLabel(null, translate), "Unavailable");
   assert.equal(usageModel.accountPlanLabel("promax"), "Pro (Max)");
-  assert.equal(accountResetTime(null), "Reset time unavailable");
+  assert.equal(accountResetTime(null, null, translate), "Reset time unavailable");
   const date = new Date(2000000000000), now = date.getTime() - 3_600_000;
-  assert.equal(accountResetTime(2000000000, 300, now), `Resets ${new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(date)}`);
-  assert.equal(accountResetTime(2000000000, 10080, now), `Resets ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date)}`);
-  assert.equal(accountUsageGroups({ ...usage, rateLimitsByLimitId: {} }).length, 0);
-  assert.equal(accountUsageGroups({ ...usage, rateLimitsByLimitId: null }).length, 1);
+  assert.equal(accountResetTime(2000000000, 300, translate, now), `Resets ${new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(date)}`);
+  assert.equal(accountResetTime(2000000000, 10080, translate, now), `Resets ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date)}`);
+  assert.equal(accountUsageGroups({ ...usage, rateLimitsByLimitId: {} }, translate).length, 0);
+  assert.equal(accountUsageGroups({ ...usage, rateLimitsByLimitId: null }, translate).length, 1);
 });
 
 test("individual usage preserves the reported currency and distinguishes an unlimited plan", () => {

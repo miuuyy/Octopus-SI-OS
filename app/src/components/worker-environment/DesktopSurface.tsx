@@ -10,6 +10,7 @@ import { computerUseActivities } from "../shell/windowsComputerUseState";
 import { LiveSurfaceEmpty, ManualRoomControlWarning, dataText } from "./RunEnvironmentSurfacePrimitives";
 import type { DesktopApplicationPresentation, DesktopEvidence, DesktopSurfaceRequest } from "./desktopSurfaceModel";
 import { desktopApplicationPresentations, desktopEvidenceRevision, desktopViewNotice } from "./desktopSurfaceModel";
+import { useTranslate } from "../../i18n/I18nProvider";
 import "./desktopSurface.css";
 
 type DesktopSurfaceProps = {
@@ -24,32 +25,34 @@ export function DesktopSurface(props: DesktopSurfaceProps) {
 }
 
 function WindowsDesktopSurface({ environment, surface }: Required<Pick<DesktopSurfaceProps, "environment" | "surface">>) {
+  const t = useTranslate();
   const control = useWindowsComputerUse();
   const activities = computerUseActivities(control?.status ?? null);
   const current = activities.filter(activity => activity.runId === environment.runId && activity.workerEnvironmentId === environment.id);
   const pending = current.find(activity => activity.pending);
   if (surface.readOnly || !control) return <LiveSurfaceEmpty glyph="desktop" title={surface.status}
-    detail={dataText(surface.data, "detail") || "Live computer control is unavailable for this task."} />;
-  const title = pending?.label ?? current[0]?.label ?? (control.error ? "Computer use unavailable" : !control.status ? "Checking computer use…"
-    : !control.status.enabled ? "Computer use is off" : control.status.owner ? "Another task has control" : "Waiting for an app");
-  const detail = control.error || (pending ? "Review the request in this task to decide whether to allow access."
-    : current.length ? "Octopus uses Windows apps in the foreground. Press Esc or choose Stop to turn off control."
-    : control.status?.enabled ? "This task is not controlling an app."
-    : "Turn on Computer use in Settings, then ask this task to work in a Windows app.");
+    detail={dataText(surface.data, "detail") || t("workerEnv.desktop.liveControlUnavailable")} />;
+  const title = pending?.label ?? current[0]?.label ?? (control.error ? t("workerEnv.desktop.unavailableTitle") : !control.status ? t("workerEnv.desktop.checkingComputerUse")
+    : !control.status.enabled ? t("workerEnv.desktop.computerUseOff") : control.status.owner ? t("workerEnv.desktop.anotherTaskControl") : t("workerEnv.desktop.waitingForApp"));
+  const detail = control.error || (pending ? t("workerEnv.desktop.reviewRequestDetail")
+    : current.length ? t("workerEnv.desktop.windowsDetail")
+    : control.status?.enabled ? t("workerEnv.desktop.notControllingApp")
+    : t("workerEnv.desktop.turnOnComputerUse"));
   return <div className="flex min-h-0 flex-1 overflow-auto">
     <div className="we-desktop-permission">
       <LiveSurfaceEmpty glyph="desktop" title={title} detail={detail} />
       <div className="flex flex-wrap justify-center gap-2">
-        <OcButton onClick={control.openSettings} variant="secondary">Computer use settings</OcButton>
-        {pending ? <OcButton onClick={() => control.openRun(pending.runId)}>Review</OcButton> : null}
+        <OcButton onClick={control.openSettings} variant="secondary">{t("workerEnv.desktop.computerUseSettings")}</OcButton>
+        {pending ? <OcButton onClick={() => control.openRun(pending.runId)}>{t("workerEnv.desktop.review")}</OcButton> : null}
         {current.length ? <OcButton tone="danger" variant="primary" disabled={control.busy === "stop"}
-          onClick={() => void control.send({ operation: "stop" })}>Stop</OcButton> : null}
+          onClick={() => void control.send({ operation: "stop" })}>{t("workerEnv.desktop.stop")}</OcButton> : null}
       </div>
     </div>
   </div>;
 }
 
 function NativeDesktopSurface({ active = true, environment, surface }: DesktopSurfaceProps) {
+  const t = useTranslate();
   const setPreferences = useSetClientPreferences();
   const [evidence, setEvidence] = useState<DesktopEvidence | null>(null);
   const [error, setError] = useState("");
@@ -138,41 +141,41 @@ function NativeDesktopSurface({ active = true, environment, surface }: DesktopSu
   }
   if (surface?.mode === "fixture") return <div className="we-desktop-shell"><div className="we-desktop-fixture">
     <div className="we-desktop-fixture-toolbar"><span /><span /><span /><strong>{dataText(surface.data, "title") || surface.label}</strong></div>
-    <div><Glyph name="desktop" size={28} /><strong>{dataText(surface.data, "detail") || "Test desktop room"}</strong><small>No host desktop is connected.</small></div>
+    <div><Glyph name="desktop" size={28} /><strong>{dataText(surface.data, "detail") || t("workerEnv.desktop.testDesktopRoom")}</strong><small>{t("workerEnv.desktop.noHostDesktop")}</small></div>
   </div></div>;
-  if (!surface || !window.octopusTransport?.desktopSurfaceRequest) return <LiveSurfaceEmpty glyph="desktop" title="Computer use unavailable" detail="This task has no connected application view." />;
+  if (!surface || !window.octopusTransport?.desktopSurfaceRequest) return <LiveSurfaceEmpty glyph="desktop" title={t("workerEnv.desktop.unavailableTitle")} detail={t("workerEnv.desktop.noApplicationView")} />;
   const mode = evidence?.control.mode;
   const notice = desktopViewNotice(evidence, application);
   const onMac = window.octopusTransport.platform === "darwin";
   const problem = error || inventoryError || (notice?.action === "permissions" && permissionError)
     || (!notice?.action && application?.error);
-  const state = mode === "stopped" ? "Stopped" : mode === "human" ? "You have control" : "Computer use";
+  const state = mode === "stopped" ? t("workerEnv.desktop.stateStopped") : mode === "human" ? t("workerEnv.desktop.stateHuman") : t("workerEnv.desktop.stateLabel");
   return <div className="we-browser-shell we-desktop-application-shell" data-control={mode || "unknown"}>
     <div className="we-browser-toolbar we-desktop-application-toolbar">
       <span className="we-desktop-application-heading"><Glyph name="desktop" size={16} />
-        {presentations.length > 1 ? <OcSelect label="Application" onChange={setSelected} value={application?.source_id ?? ""}
+        {presentations.length > 1 ? <OcSelect label={t("workerEnv.desktop.application")} onChange={setSelected} value={application?.source_id ?? ""}
           options={presentations.map(value => ({ value: value.source_id, label: value.window_title ? `${value.display_name} · ${value.window_title}` : value.display_name }))} />
           : <span>{application?.display_name ?? state}</span>}
       </span>
       <div className="we-browser-history">
-        {window.octopusTransport?.platform !== "win32" ? <DesktopToolbarButton glyph="settings" label="Computer use settings" onClick={openSettings} /> : null}
+        {window.octopusTransport?.platform !== "win32" ? <DesktopToolbarButton glyph="settings" label={t("workerEnv.desktop.computerUseSettings")} onClick={openSettings} /> : null}
         {mode === "human" || mode === "stopped"
-          ? <DesktopToolbarButton disabled={busy || surface.readOnly} glyph="resume" label="Release control" onClick={() => void control("release_control")} selected />
-          : <DesktopToolbarButton disabled={busy || surface.readOnly || !evidence} glyph="hand" label="Take control" onClick={() => setWarning(true)} />}
-        <DesktopToolbarButton disabled={pendingControl === "stop" || surface.readOnly || (mode === "stopped" && !busy)} glyph="stop" label="Stop computer use" onClick={() => void control("stop")} />
+          ? <DesktopToolbarButton disabled={busy || surface.readOnly} glyph="resume" label={t("workerEnv.desktop.releaseControl")} onClick={() => void control("release_control")} selected />
+          : <DesktopToolbarButton disabled={busy || surface.readOnly || !evidence} glyph="hand" label={t("workerEnv.desktop.takeControl")} onClick={() => setWarning(true)} />}
+        <DesktopToolbarButton disabled={pendingControl === "stop" || surface.readOnly || (mode === "stopped" && !busy)} glyph="stop" label={t("workerEnv.desktop.stopComputerUse")} onClick={() => void control("stop")} />
       </div>
     </div>
     <div className="we-desktop-native-viewport">
       {notice ? <div className="we-desktop-permission">
         <LiveSurfaceEmpty glyph="desktop" title={notice.title} detail={notice.detail} />
-        {onMac && notice.action === "settings" ? <OcButton onClick={openSettings} size="sm" variant="secondary">Open Settings</OcButton> : null}
-        {onMac && notice.action === "permissions" ? <OcButton disabled={openingPermissions} onClick={() => void openPermissions()} size="sm" variant="secondary">Review permissions</OcButton> : null}
+        {onMac && notice.action === "settings" ? <OcButton onClick={openSettings} size="sm" variant="secondary">{t("workerEnv.desktop.openSettings")}</OcButton> : null}
+        {onMac && notice.action === "permissions" ? <OcButton disabled={openingPermissions} onClick={() => void openPermissions()} size="sm" variant="secondary">{t("workerEnv.desktop.reviewPermissions")}</OcButton> : null}
       </div> : application ? <NativeApplicationView key={`${identity}:${application.source_id}`} active={active} application={application} environment={environment} surface={surface} retry={refresh} /> : null}
     </div>
-    {problem ? <div className="we-desktop-view-error" role="alert"><span>Application view unavailable.</span>
-      <details><summary>Error details</summary>{problem}</details>
-      <OcButton onClick={() => { setPermissionError(""); setRefresh(value => value + 1); }} size="sm" variant="ghost">Try again</OcButton></div> : null}
-    <ManualRoomControlWarning glyph="desktop" onCancel={() => setWarning(false)} onContinue={() => void control("take_control")} open={warning} title="Take control of the desktop" />
+    {problem ? <div className="we-desktop-view-error" role="alert"><span>{t("workerEnv.desktop.applicationViewUnavailable")}</span>
+      <details><summary>{t("workerEnv.desktop.errorDetails")}</summary>{problem}</details>
+      <OcButton onClick={() => { setPermissionError(""); setRefresh(value => value + 1); }} size="sm" variant="ghost">{t("workerEnv.desktop.tryAgain")}</OcButton></div> : null}
+    <ManualRoomControlWarning glyph="desktop" onCancel={() => setWarning(false)} onContinue={() => void control("take_control")} open={warning} title={t("workerEnv.desktop.takeControlTitle")} />
   </div>;
 }
 
@@ -180,6 +183,7 @@ function NativeApplicationView({ active, application, environment, surface, retr
   active: boolean; application: DesktopApplicationPresentation; environment: WorkerEnvironmentProjection; surface: WorkerEnvironmentSurfaceProjection;
   retry: number;
 }) {
+  const t = useTranslate();
   const frame = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const [attached, setAttached] = useState(false);
@@ -231,9 +235,9 @@ function NativeApplicationView({ active, application, environment, surface, retr
       void transport({ ...target, operation: "detach" }).catch(failure => console.error("Application preview detach failed", failure));
     };
   }, [active, application.source_id, environment.id, environment.runId, surface.id, retry, attempt]);
-  return <div className="we-desktop-application-view" ref={frame} aria-label={`${application.display_name} application view`} data-attached={attached || undefined}>
-    {!attached ? <LiveSurfaceEmpty glyph="desktop" title={error ? "Application view interrupted" : "Connecting to app"} detail={error || application.display_name} /> : null}
-    {error ? <OcButton onClick={() => setAttempt(value => value + 1)} size="sm" variant="ghost">Try again</OcButton> : null}
+  return <div className="we-desktop-application-view" ref={frame} aria-label={t("workerEnv.desktop.applicationViewAria", { name: application.display_name })} data-attached={attached || undefined}>
+    {!attached ? <LiveSurfaceEmpty glyph="desktop" title={error ? t("workerEnv.desktop.viewInterrupted") : t("workerEnv.desktop.connectingToApp")} detail={error || application.display_name} /> : null}
+    {error ? <OcButton onClick={() => setAttempt(value => value + 1)} size="sm" variant="ghost">{t("workerEnv.desktop.tryAgain")}</OcButton> : null}
   </div>;
 }
 

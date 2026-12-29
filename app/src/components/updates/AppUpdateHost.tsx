@@ -5,6 +5,7 @@ import type {
   OctopusClientAccessProfile,
   OctopusPreviousHomeRecord,
 } from "../../electron";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import { appToast } from "../../toasts";
 import { Glyph } from "../IconGlyphs";
 import { OctopusLoadingLogo } from "../OctopusLoadingLogo";
@@ -19,9 +20,10 @@ export function formatStorageBytes(bytes: number): string {
   return `${Math.round(bytes)} B`;
 }
 
-export function migrationPromptForPreviousHome(previousHome: string, toVersion?: string): string {
-  const versionSuffix = toVersion ? ` after updating to Octopus ${toVersion}` : "";
-  return `My previous Octopus Home was preserved at ${previousHome}${versionSuffix}. Please inspect it and help me migrate the projects, notes, preferences, and custom files I want into my new Home.`;
+export function migrationPromptForPreviousHome(previousHome: string, toVersion: string | undefined, t: Translate): string {
+  return toVersion
+    ? t("update.previousHome.migrationPrompt", { path: previousHome, version: toVersion })
+    : t("update.previousHome.migrationPromptNoVersion", { path: previousHome });
 }
 
 function readDismissedVersion(): string {
@@ -120,6 +122,7 @@ export function AppUpdateHost({
   accessProfile: OctopusClientAccessProfile | null;
   showPreviousHomeBanner?: boolean;
 }) {
+  const t = useTranslate();
   const update = useAppUpdateState();
   const windows = window.octopusTransport?.platform === "win32";
   const canInstall = accessProfile === "live" && !windows;
@@ -212,7 +215,7 @@ export function AppUpdateHost({
         confirming={actionInFlight === "confirming"}
         onCancel={() => void cancelUpdate()}
         onConfirmConflict={() => void confirmConflict()}
-        onCopyPath={(value) => void copyValue(value, () => appToast.success("Previous Home path copied."))}
+        onCopyPath={(value) => void copyValue(value, () => appToast.success(t("update.previousHome.pathCopied")))}
         onOpenRelease={(url) => void openRelease(url)}
         onRetry={() => void startUpdate()}
         retrying={actionInFlight === "starting"}
@@ -228,19 +231,21 @@ export function AppUpdateHost({
   return (
     <div className="app-update-stack no-drag" aria-live="polite">
       {showUpdateBanner && update.status === "available" ? (
-        <section className="app-update-banner" role="status" aria-label={`Octopus ${update.version} update available`}>
+        <section className="app-update-banner" role="status" aria-label={t("update.banner.updateAvailableAria", { version: update.version })}>
           <div className="app-update-banner-head">
             <div className="app-update-banner-copy">
-              <strong className="app-update-banner-title">Octopus {update.version} is available</strong>
+              <strong className="app-update-banner-title">{t("update.banner.availableTitle", { version: update.version })}</strong>
               <span className="app-update-banner-detail">
-                New release ready{update.assetBytes ? ` · ${formatStorageBytes(update.assetBytes)}` : ""}.
+                {update.assetBytes
+                  ? t("update.banner.releaseReadyWithSize", { size: formatStorageBytes(update.assetBytes) })
+                  : t("update.banner.releaseReady")}
                 {windows
-                  ? " Download the Windows installer and quit Octopus before running it."
-                  : !canInstall ? " Unlock Administrator to install in-app, or open the release page." : ""}
+                  ? <>{" "}{t("update.banner.windowsInstallHint")}</>
+                  : !canInstall ? <>{" "}{t("update.banner.unlockInstallHint")}</> : null}
               </span>
             </div>
             <button
-              aria-label="Close update notification"
+              aria-label={t("update.banner.closeAria")}
               className="app-update-banner-close"
               onClick={dismissAvailable}
               type="button"
@@ -251,7 +256,7 @@ export function AppUpdateHost({
           <div className="app-update-banner-actions">
             {canInstall ? (
               <OcButton disabled={actionInFlight !== null} onClick={() => void startUpdate()} size="sm" variant="primary">
-                Download &amp; update
+                {t("update.banner.downloadAndUpdate")}
               </OcButton>
             ) : null}
             <OcButton
@@ -259,24 +264,24 @@ export function AppUpdateHost({
               size="sm"
               variant={canInstall ? "secondary" : "primary"}
             >
-              {windows ? "Open release page" : "View release"}
+              {windows ? t("update.banner.openReleasePage") : t("update.banner.viewRelease")}
             </OcButton>
           </div>
         </section>
       ) : null}
 
       {showPreviousBanner && previousHome.record ? (
-        <section className="app-update-banner app-previous-home-banner" role="status" aria-label="Previous Octopus Home saved">
+        <section className="app-update-banner app-previous-home-banner" role="status" aria-label={t("update.previousHome.noticeAria")}>
           <div className="app-update-banner-head">
             <div className="app-update-banner-copy">
-              <strong className="app-update-banner-title">Previous Home saved</strong>
+              <strong className="app-update-banner-title">{t("update.previousHome.title")}</strong>
               <span className="app-update-banner-detail">
-                Your earlier Home is preserved intact. Paste this path into Home chat and ask Octopus to help migrate what you need:
+                {t("update.previousHome.detail")}
               </span>
               <code className="app-update-path-code">{previousHome.record.previousHome}</code>
             </div>
             <button
-              aria-label="Dismiss previous Home notice"
+              aria-label={t("update.previousHome.dismissAria")}
               className="app-update-banner-close"
               onClick={() => void previousHome.dismiss()}
               type="button"
@@ -287,7 +292,11 @@ export function AppUpdateHost({
           <div className="app-update-banner-actions">
             <OcButton
               onClick={() => void copyValue(
-                migrationPromptForPreviousHome(previousHome.record!.previousHome, previousHome.record!.toVersion),
+                migrationPromptForPreviousHome(
+                  previousHome.record!.previousHome,
+                  previousHome.record!.toVersion,
+                  t,
+                ),
                 () => {
                   setCopiedPrompt(true);
                   window.setTimeout(() => setCopiedPrompt(false), 2500);
@@ -296,17 +305,17 @@ export function AppUpdateHost({
               size="sm"
               variant="primary"
             >
-              {copiedPrompt ? "Prompt copied" : "Copy prompt for Octopus"}
+              {copiedPrompt ? t("update.previousHome.promptCopied") : t("update.previousHome.copyPrompt")}
             </OcButton>
             <OcButton onClick={() => void previousHome.reveal()} size="sm" variant="secondary">
-              Open folder
+              {t("update.previousHome.openFolder")}
             </OcButton>
             <OcButton
-              onClick={() => void copyValue(previousHome.record!.previousHome, () => appToast.success("Previous Home path copied."))}
+              onClick={() => void copyValue(previousHome.record!.previousHome, () => appToast.success(t("update.previousHome.pathCopied")))}
               size="sm"
               variant="ghost"
             >
-              Copy path
+              {t("update.previousHome.copyPath")}
             </OcButton>
           </div>
         </section>
@@ -336,6 +345,7 @@ function UpdateProgressOverlay({
   retrying: boolean;
   state: OctopusAppUpdateState;
 }) {
+  const t = useTranslate();
   const isConflict = state.status === "conflict_warning";
   const isError = state.status === "error";
   const isInstalling = state.status === "installing";
@@ -356,15 +366,14 @@ function UpdateProgressOverlay({
         <div className="welcome-stage setup-stage" data-applying={isRunning || undefined}>
           {isConflict && state.status === "conflict_warning" ? (
             <section className="welcome-centered app-update-conflict">
-              <span className="welcome-tag">Compatibility conflict</span>
-              <h1 id="update-title" className="welcome-title">Update conflicts with your current Home</h1>
+              <span className="welcome-tag">{t("update.conflict.tag")}</span>
+              <h1 id="update-title" className="welcome-title">{t("update.conflict.title")}</h1>
               <p className="welcome-body">
-                Octopus {state.version} found state or database differences with your existing Home.
-                Cancel keeps your current version untouched. Continue installs {state.version} and starts a fresh Home while preserving your previous Home safely on disk.
+                {t("update.conflict.body", { version: state.version })}
               </p>
               <div className="app-update-conflict-grid">
                 <div className="welcome-card app-update-conflict-card">
-                  <span className="welcome-card-title">Detected conflict</span>
+                  <span className="welcome-card-title">{t("update.conflict.detected")}</span>
                   <ul className="app-update-conflict-list">
                     {state.conflictReasons.map((reason) => (
                       <li key={reason}>{reason}</li>
@@ -372,7 +381,7 @@ function UpdateProgressOverlay({
                   </ul>
                 </div>
                 <div className="welcome-card app-update-conflict-card">
-                  <span className="welcome-card-title">Your previous Home will be saved at</span>
+                  <span className="welcome-card-title">{t("update.conflict.previousHomeSavedAt")}</span>
                   <div className="app-update-path-row">
                     <code className="app-update-path-code">{state.proposedArchivePath}</code>
                     <button
@@ -380,37 +389,37 @@ function UpdateProgressOverlay({
                       onClick={() => onCopyPath(state.proposedArchivePath)}
                       type="button"
                     >
-                      Copy path
+                      {t("update.conflict.copyPath")}
                     </button>
                   </div>
                   <p className="app-update-conflict-hint">
-                    Nothing is deleted, and your ChatGPT sign-in stays intact. After fresh setup finishes, paste this path into Home and ask Octopus itself to inspect your previous Home and migrate what you want.
+                    {t("update.conflict.hint")}
                   </p>
                 </div>
               </div>
             </section>
           ) : isError && state.status === "error" ? (
             <section className="welcome-centered">
-              <span className="welcome-tag">Needs attention</span>
-              <h1 id="update-title" className="welcome-title">Update needs attention</h1>
+              <span className="welcome-tag">{t("update.progress.errorTag")}</span>
+              <h1 id="update-title" className="welcome-title">{t("update.progress.errorTitle")}</h1>
               <p className="welcome-body" data-tone="danger">{state.message}</p>
               <div className="welcome-support">
                 <button className="welcome-pill" onClick={() => onOpenRelease(releaseUrl)} type="button">
-                  Open GitHub Release
+                  {t("update.progress.openGithubRelease")}
                 </button>
               </div>
             </section>
           ) : (
             <section className="welcome-centered">
               <span className="setup-loading-logo"><OctopusLoadingLogo /></span>
-              <span className="welcome-tag">Update</span>
+              <span className="welcome-tag">{t("update.progress.tag")}</span>
               <h1 id="update-title" className="welcome-title">
-                {isRunning && state.label ? state.label : "Updating Octopus"}
+                {isRunning && state.label ? state.label : t("update.progress.updatingTitle")}
               </h1>
               <p className="welcome-body">
-                {isRunning && state.detail ? state.detail : "Downloading and verifying the latest Octopus release."}
+                {isRunning && state.detail ? state.detail : t("update.progress.downloadingDetail")}
               </p>
-              <div aria-label={isRunning ? state.label : "Updating Octopus"} className="setup-progress" role="status">
+              <div aria-label={isRunning ? state.label : t("update.progress.updatingTitle")} className="setup-progress" role="status">
                 <span className="setup-progress-track">
                   <span className="setup-progress-fill" style={{ width: `${percent}%` }} />
                 </span>
@@ -424,7 +433,7 @@ function UpdateProgressOverlay({
           <div className="welcome-footer-side welcome-footer-left">
             {!isInstalling ? (
               <button className="welcome-back" disabled={cancelling || confirming} onClick={onCancel} type="button">
-                {isError ? "Back" : cancelling ? "Cancelling…" : "Cancel"}
+                {isError ? t("update.progress.back") : cancelling ? t("update.progress.cancelling") : t("update.progress.cancel")}
               </button>
             ) : null}
           </div>
@@ -432,15 +441,15 @@ function UpdateProgressOverlay({
           <div className="welcome-footer-side welcome-footer-right">
             {isConflict ? (
               <button className="welcome-next" disabled={confirming || cancelling} onClick={onConfirmConflict} type="button">
-                {confirming ? "Preparing…" : "Continue"}
+                {confirming ? t("update.progress.preparing") : t("update.progress.continue")}
               </button>
             ) : isError ? (
               <button className="welcome-next" disabled={retrying || cancelling} onClick={onRetry} type="button">
-                Try again
+                {t("update.progress.tryAgain")}
               </button>
             ) : (
               <button className="welcome-next" disabled type="button">
-                Updating…
+                {t("update.progress.updatingButton")}
               </button>
             )}
           </div>

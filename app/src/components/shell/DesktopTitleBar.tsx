@@ -13,6 +13,7 @@ import {
   windowsTitlebarLayout,
 } from "../../shell/shellMetrics";
 import { ShellTooltip } from "./ShellTooltip";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export const WindowsMenuHost = createContext<((host: HTMLDivElement | null) => void) | null>(null);
 
@@ -98,7 +99,8 @@ export function DesktopTitleBar({
   onToggleSecondaryPane,
   onSlotWidthsChange,
 }: Props) {
-  const shortcuts = useKeyboardShortcuts(accessProfile);
+
+  const t = useTranslate();  const shortcuts = useKeyboardShortcuts(accessProfile);
   const reduceMotion = useShouldReduceMotion();
   const isElectron = Boolean(window.octopusTransport);
   const windows = window.octopusTransport?.platform === "win32";
@@ -222,14 +224,14 @@ export function DesktopTitleBar({
   const sidebarButton = !systemOverlayOpen && sidebarAvailable ? <TitlebarButton
     buttonRef={sidebarToggleRef}
     glyph={sidebarOpen ? "sidebarOpen" : "sidebarClosed"}
-    label={`${sidebarOpen ? "Hide" : "Show"} sidebar`}
+    label={sidebarOpen ? t("shell.titlebar.hideSidebar") : t("shell.titlebar.showSidebar")}
     onClick={onToggleSidebar}
     shortcut={formatKeyboardShortcuts(shortcuts.toggle_sidebar ?? [])}
   /> : null;
 
   return (
     <header
-      aria-label="Window navigation"
+      aria-label={t("shell.titlebar.windowNavigation")}
       className={`app-titlebar${chromeRevealed ? " is-chrome-revealed" : " is-chrome-hidden"}${isElectron ? " is-electron" : ""}${fullScreen ? " is-fullscreen" : ""}${secondaryPaneOpen ? " has-secondary-pane" : ""}`}
       ref={headerRef}
       style={{
@@ -245,7 +247,7 @@ export function DesktopTitleBar({
             <TitlebarButton
               disabled={!canNavigateBack}
               glyph="navigateBack"
-              label="Back"
+              label={t("shell.titlebar.back")}
               onClick={onNavigateBack}
               shortcut={formatKeyboardShortcuts(shortcuts.navigate_back ?? [])}
             />
@@ -253,7 +255,7 @@ export function DesktopTitleBar({
               disabled={!canNavigateForward}
               glyph="navigateBack"
               glyphClassName="-scale-x-100"
-              label="Forward"
+              label={t("shell.titlebar.forward")}
               onClick={onNavigateForward}
               shortcut={formatKeyboardShortcuts(shortcuts.navigate_forward ?? [])}
             />
@@ -292,7 +294,7 @@ export function DesktopTitleBar({
         {!systemOverlayOpen && !primaryPaneBlocked && surfaceTitle ? (
           <div className="app-titlebar-surface-title-inline">
             <button
-              aria-label={onSurfaceTitleClick ? `Close ${surfaceTitle}` : surfaceTitle}
+              aria-label={onSurfaceTitleClick ? t("shell.titlebar.closeTitle", { title: surfaceTitle }) : surfaceTitle}
               className="app-titlebar-surface-title no-drag"
               onClick={onSurfaceTitleClick}
               type="button"
@@ -326,7 +328,7 @@ export function DesktopTitleBar({
           {!systemOverlayOpen ? (
             <TitlebarButton
               glyph="splitPane"
-              label={secondaryPaneOpen ? "Close secondary pane" : "Open secondary pane"}
+              label={secondaryPaneOpen ? t("shell.pane.closeSecondary") : t("shell.pane.openSecondary")}
               onClick={onToggleSecondaryPane}
               open={secondaryPaneOpen}
               shortcut={formatKeyboardShortcuts(shortcuts.toggle_split ?? [])}
@@ -344,6 +346,7 @@ export function DesktopTitleBar({
 }
 
 function WindowsTitlebarTools({ children }: { children: ReactNode }) {
+  const t = useTranslate();
   const row = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
@@ -389,11 +392,11 @@ function WindowsTitlebarTools({ children }: { children: ReactNode }) {
   const overflow = edges.previous || edges.next;
   return (
     <div className="windows-titlebar-tools" ref={row}>
-      {overflow ? <TitlebarButton disabled={!edges.previous} glyph="navigateBack" label="Scroll tools left" onClick={() => page(-1)} /> : null}
+      {overflow ? <TitlebarButton disabled={!edges.previous} glyph="navigateBack" label={t("shell.titlebar.scrollToolsLeft")} onClick={() => page(-1)} /> : null}
       <div className="windows-titlebar-scroll" ref={viewport}>
         <div className="windows-titlebar-track" ref={track}>{children}</div>
       </div>
-      {overflow ? <TitlebarButton disabled={!edges.next} glyph="navigateBack" glyphClassName="-scale-x-100" label="Scroll tools right" onClick={() => page(1)} /> : null}
+      {overflow ? <TitlebarButton disabled={!edges.next} glyph="navigateBack" glyphClassName="-scale-x-100" label={t("shell.titlebar.scrollToolsRight")} onClick={() => page(1)} /> : null}
     </div>
   );
 }

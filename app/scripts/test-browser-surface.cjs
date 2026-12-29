@@ -5,6 +5,20 @@ const vm = require("node:vm");
 const { EventEmitter } = require("node:events");
 const { createNativeBrowserSurfaceAdapter, createBrowserPresentationHost } = require("../electron/browserSurface.cjs");
 
+const ts = require("typescript");
+const catalogEntry = path.join(__dirname, "../src/i18n/catalog.ts");
+const catalogModule = { exports: {} };
+Function("exports", "require", "module", ts.transpileModule(fs.readFileSync(catalogEntry, "utf8"),
+  { fileName: catalogEntry, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+)(catalogModule.exports, require, catalogModule);
+const englishCatalog = catalogModule.exports.catalogs.en;
+const formatEnglish = (key, params) => {
+  const template = englishCatalog[key];
+  if (!template) return key;
+  if (!params) return template;
+  return template.replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match));
+};
+const i18nStub = { useTranslate: () => (key, params) => formatEnglish(key, params), useI18n: () => ({ locale: "en", t: (key, params) => formatEnglish(key, params) }) };
 const rustBrowserToolEvidence = {
   "schema_version": 1,
   "producer": "native_transport_authenticates_admitted_body_and_preserves_partial_and_chunked_frames",
@@ -379,7 +393,10 @@ async function rendererChecks(mode = "owned") {
   const downloadSource = ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/components/worker-environment/BrowserDownloads.tsx"), "utf8"), { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true });
   assert.equal(downloadSource.diagnostics.length, 0);
   vm.runInNewContext(downloadSource.outputText, { exports: downloadModule.exports, window: dom.window, document: dom.window.document, Node: dom.window.Node, setTimeout, clearTimeout, crypto: require("node:crypto").webcrypto,
-    require: name => name.startsWith("react") ? require(name) : name.endsWith("format") ? formatModule.exports : name.endsWith("IconGlyphs") ? { Glyph: () => null } : { OcButton: "button", OcMenuSurface: "div" },
+    require: name => name.startsWith("react") ? require(name) : name.endsWith("format") ? formatModule.exports
+      : name.endsWith("i18n/I18nProvider") ? i18nStub
+      : name.endsWith("i18n/catalog") ? catalogModule.exports
+      : name.endsWith("IconGlyphs") ? { Glyph: () => null } : { OcButton: "button", OcMenuSurface: "div" },
   });
   const module = { exports: {} };
   const source = ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/components/worker-environment/RunEnvironmentBrowserSurfaces.tsx"), "utf8"), { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true });
@@ -387,6 +404,8 @@ async function rendererChecks(mode = "owned") {
   vm.runInNewContext(source.outputText + "\nexports.nativeBrowserStageFits = nativeBrowserStageFits;", { module, exports: module.exports, window: dom.window, document: dom.window.document, URL, Node: dom.window.Node, MutationObserver: dom.window.MutationObserver, ResizeObserver: class { observe() {} disconnect() {} }, crypto: require("node:crypto").webcrypto,
     require: (name) => name.startsWith("react") ? require(name) : name.endsWith(".css") || name.endsWith("browserCoordinates.mjs") ? {}
       : name.endsWith("MessageTooltip") ? { MessageTooltip: ({ children }) => React.createElement("span", null, children) }
+      : name.endsWith("i18n/catalog") ? catalogModule.exports
+      : name.endsWith("i18n/I18nProvider") ? i18nStub
       : name.endsWith("BrowserDownloads") ? downloadModule.exports
       : name.endsWith("browser-cursor") ? cursorModule.exports
       : name.endsWith("browser-cursor.png") ? { default: "data:image/png;base64,iVBORw0KGgo=" }

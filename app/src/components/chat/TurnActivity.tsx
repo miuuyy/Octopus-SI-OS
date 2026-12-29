@@ -4,8 +4,9 @@ import { useShouldReduceMotion } from "../../appearance";
 import { CadencedShimmerText, ShimmerActivityScope } from "../CadencedShimmerText";
 import { Glyph } from "../IconGlyphs";
 import { reasoningSummaryHeading } from "./reasoningSummary";
-import { baseDynamicToolId, dynamicToolGlyph, dynamicToolPresentation, dynamicToolReadLabel, dynamicToolSummary, webSearchActivityDetail, webSearchActivityLabel } from "./toolPresentation";
+import { baseDynamicToolId, dynamicToolGlyph, dynamicToolPresentation, dynamicToolSummary, webSearchActivityDetail } from "./toolPresentation";
 import { conversationTraceAdmission, isFinalAssistantResponse } from "./conversationTrace";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import { commandActivityModel, commandHasProcessEvidence, commandResultBody } from "./commandActivityModel";
 import {
   multiAgentAction,
@@ -94,6 +95,7 @@ type CompletedGroupSegment = {
 };
 
 export function TurnActivity({ activityWindow = "all", activities, finalStartedAtMs, presentation, renderActivity, response, revealFind, statusBoundaryVisible = true, startedAtMs, toolPresentations, turnInProgress, blockingReason = "" }: Props) {
+  const t = useTranslate();
   const reducedMotion = useShouldReduceMotion();
   const syntheticSubmitting = activities.some((message) => message.eventData?.work_status === "submitting");
   const syntheticWorking = activities.some((message) => message.eventData?.work_status === "working");
@@ -148,8 +150,8 @@ export function TurnActivity({ activityWindow = "all", activities, finalStartedA
   const hasConversationReasoningWork = presentation === "conversation"
     && visibleActivity.some((message) => activityFamily(message) === "reasoning");
   const thinkingFallbackMessage = presentation === "conversation"
-    ? latestReasoningSummaryHeading(presented) || "Thinking"
-    : "Thinking";
+    ? latestReasoningSummaryHeading(presented) || t("chat.activity.thinking")
+    : t("chat.activity.thinking");
   const progress = activityProgressSurface(units, working);
   const activeGroupId = blocked ? null : progress.activeGroupId;
   const showThinkingFallback = !blocked && progress.showThinkingFallback;
@@ -235,7 +237,7 @@ export function TurnActivity({ activityWindow = "all", activities, finalStartedA
           className="text-size-chat text-token-text-tertiary select-none"
           role="status"
         >
-          <CadencedShimmerText active>Starting your task</CadencedShimmerText>
+          <CadencedShimmerText active>{t("chat.activity.startingTask")}</CadencedShimmerText>
         </div>
       </section>
     );
@@ -382,13 +384,14 @@ function AgentActivityGroup({ activeSlice, entries, renderActivity, thinkingFall
   const activeEntry = activeSlice
     ? [...entries].reverse().find((entry) => entry.active && entry.family !== "reasoning")
     : undefined;
+  const t = useTranslate();
   const active = activeSlice;
-  const completedSummary = activeSlice ? null : completedGroupSummary(entries, toolPresentations);
+  const completedSummary = activeSlice ? null : completedGroupSummary(entries, toolPresentations, t);
   const summary = activeEntry
-    ? activeActivityLabel(activeEntry, toolPresentations)
+    ? activeActivityLabel(activeEntry, toolPresentations, t)
     : activeSlice
       ? thinkingFallbackMessage
-      : completedSummary?.label ?? "Worked";
+      : completedSummary?.label ?? t("chat.activity.worked");
   const tone = groupTone(entries);
   const icon = activeSlice && !activeEntry
     ? null
@@ -422,12 +425,13 @@ function AgentActivityGroup({ activeSlice, entries, renderActivity, thinkingFall
 }
 
 function MultiAgentActivityGroup({ entries }: { entries: ActivityEntry[] }) {
+  const t = useTranslate();
   const items = entries.map(multiAgentActivityItem).filter((item): item is MultiAgentActivityItem => item !== null);
   if (!items.length) return null;
   const status = multiAgentGroupStatus(items);
   const count = multiAgentCount(items);
-  const summary = `${multiAgentHeaderAction(items[0].action, status)}${count > 0 ? count === 1 ? " an agent" : ` ${count} agents` : ""}`;
-  const rows = multiAgentRows(items);
+  const summary = multiAgentHeaderAction(items[0].action, status, count, t);
+  const rows = multiAgentRows(items, t);
   return (
     <ActivityDisclosure
       active={status === "inProgress"}
@@ -449,6 +453,7 @@ function MultiAgentActivityGroup({ entries }: { entries: ActivityEntry[] }) {
 }
 
 function SubagentActivityGroup({ entries }: { entries: ActivityEntry[] }) {
+  const t = useTranslate();
   const byAgent = new Map<string, SubagentActivityItem>();
   for (const entry of entries) {
     const item = subagentActivityItem(entry);
@@ -468,7 +473,12 @@ function SubagentActivityGroup({ entries }: { entries: ActivityEntry[] }) {
         </span>
       ))}
       <span className="octopus-subagent-group-status">
-        {hidden > 0 ? `and ${hidden} other ${hidden === 1 ? "subagent" : "subagents"} ` : ""}{status}
+        {hidden > 0
+          ? t(hidden === 1 ? "chat.activity.subagent.withOthers_one" : "chat.activity.subagent.withOthers_other", {
+            count: hidden,
+            status: subagentStatusText(status, t),
+          })
+          : subagentStatusText(status, t)}
       </span>
     </div>
   );
@@ -489,83 +499,119 @@ function multiAgentCount(items: MultiAgentActivityItem[]): number {
   return ids.size > 0 ? ids.size : items.length;
 }
 
-function multiAgentHeaderAction(action: MultiAgentAction, status: MultiAgentStatus): string {
+function multiAgentHeaderAction(action: MultiAgentAction, status: MultiAgentStatus, count: number, t: Translate): string {
   switch (action) {
     case "spawnAgent":
-      return status === "inProgress" ? "Creating" : status === "failed" ? "Failed to create" : "Created";
+      return status === "inProgress"
+        ? t(count === 1 ? "chat.activity.multiAgent.creating_one" : "chat.activity.multiAgent.creating_other", { count })
+        : status === "failed"
+          ? t(count === 1 ? "chat.activity.multiAgent.createFailed_one" : "chat.activity.multiAgent.createFailed_other", { count })
+          : t(count === 1 ? "chat.activity.multiAgent.created_one" : "chat.activity.multiAgent.created_other", { count });
     case "sendInput":
-      return status === "inProgress" ? "Messaging" : status === "failed" ? "Failed to message" : "Messaged";
+      return status === "inProgress"
+        ? t(count === 1 ? "chat.activity.multiAgent.messaging_one" : "chat.activity.multiAgent.messaging_other", { count })
+        : status === "failed"
+          ? t(count === 1 ? "chat.activity.multiAgent.messageFailed_one" : "chat.activity.multiAgent.messageFailed_other", { count })
+          : t(count === 1 ? "chat.activity.multiAgent.messaged_one" : "chat.activity.multiAgent.messaged_other", { count });
     case "resumeAgent":
-      return status === "inProgress" ? "Resuming" : status === "failed" ? "Failed to resume" : "Resumed";
+      return status === "inProgress"
+        ? t(count === 1 ? "chat.activity.multiAgent.resuming_one" : "chat.activity.multiAgent.resuming_other", { count })
+        : status === "failed"
+          ? t(count === 1 ? "chat.activity.multiAgent.resumeFailed_one" : "chat.activity.multiAgent.resumeFailed_other", { count })
+          : t(count === 1 ? "chat.activity.multiAgent.resumed_one" : "chat.activity.multiAgent.resumed_other", { count });
     case "closeAgent":
-      return status === "inProgress" ? "Closing" : status === "failed" ? "Failed to close" : "Closed";
+      return status === "inProgress"
+        ? t(count === 1 ? "chat.activity.multiAgent.closing_one" : "chat.activity.multiAgent.closing_other", { count })
+        : status === "failed"
+          ? t(count === 1 ? "chat.activity.multiAgent.closeFailed_one" : "chat.activity.multiAgent.closeFailed_other", { count })
+          : t(count === 1 ? "chat.activity.multiAgent.closed_one" : "chat.activity.multiAgent.closed_other", { count });
   }
 }
 
-function multiAgentRowAction(action: MultiAgentAction, status: MultiAgentStatus): string {
+function multiAgentRowAction(action: MultiAgentAction, status: MultiAgentStatus, t: Translate): string {
   switch (action) {
     case "spawnAgent":
-      return status === "inProgress" ? "Creating" : status === "failed" ? "Failed creating" : "Created";
+      return status === "inProgress" ? t("chat.activity.multiAgent.rowCreating")
+        : status === "failed" ? t("chat.activity.multiAgent.rowCreateFailed") : t("chat.activity.multiAgent.rowCreated");
     case "sendInput":
-      return status === "inProgress" ? "Messaging" : status === "failed" ? "Failed messaging" : "Messaged";
+      return status === "inProgress" ? t("chat.activity.multiAgent.rowMessaging")
+        : status === "failed" ? t("chat.activity.multiAgent.rowMessageFailed") : t("chat.activity.multiAgent.rowMessaged");
     case "resumeAgent":
-      return status === "inProgress" ? "Resuming" : status === "failed" ? "Failed resuming" : "Resumed";
+      return status === "inProgress" ? t("chat.activity.multiAgent.rowResuming")
+        : status === "failed" ? t("chat.activity.multiAgent.rowResumeFailed") : t("chat.activity.multiAgent.rowResumed");
     case "closeAgent":
-      return status === "inProgress" ? "Closing" : status === "failed" ? "Failed closing" : "Closed";
+      return status === "inProgress" ? t("chat.activity.multiAgent.rowClosing")
+        : status === "failed" ? t("chat.activity.multiAgent.rowCloseFailed") : t("chat.activity.multiAgent.rowClosed");
   }
 }
 
-function multiAgentStateLabel(status: MultiAgentStateStatus): string {
+function multiAgentStateLabel(status: MultiAgentStateStatus, t: Translate): string {
   switch (status) {
-    case "pendingInit": return "pending init";
-    case "running": return "running";
-    case "interrupted": return "interrupted";
-    case "shutdown": return "shutdown";
-    case "completed": return "completed";
-    case "errored": return "errored";
-    case "notFound": return "not found";
+    case "pendingInit": return t("chat.activity.multiAgent.statePendingInit");
+    case "running": return t("chat.activity.multiAgent.stateRunning");
+    case "interrupted": return t("chat.activity.multiAgent.stateInterrupted");
+    case "shutdown": return t("chat.activity.multiAgent.stateShutdown");
+    case "completed": return t("chat.activity.multiAgent.stateCompleted");
+    case "errored": return t("chat.activity.multiAgent.stateErrored");
+    case "notFound": return t("chat.activity.multiAgent.stateNotFound");
   }
 }
 
-function multiAgentStateSuffix(item: MultiAgentActivityItem, agentId: string): string {
+function multiAgentStateSuffix(item: MultiAgentActivityItem, agentId: string, t: Translate): string {
   if (item.action === "closeAgent" || item.action === "resumeAgent") return "";
   const state = record(item.agentsStates[agentId]);
   const status = multiAgentStateStatus(state.status);
   if (!status) return "";
-  const label = multiAgentStateLabel(status);
+  const label = multiAgentStateLabel(status, t);
   const message = text(state.message);
-  return message ? ` (${label}: ${message})` : ` (${label})`;
+  return message
+    ? ` ${t("chat.activity.multiAgent.stateSuffixWithMessage", { label, message })}`
+    : ` ${t("chat.activity.multiAgent.stateSuffix", { label })}`;
 }
 
 function multiAgentDisplayName(agentId: string): string {
   return `agent-${agentId.slice(0, 8)}`;
 }
 
-function multiAgentLabel(agentId: string, model: string): ReactNode {
-  return <span className="octopus-multi-agent-name" title={model ? `Uses ${model}` : undefined}>{multiAgentDisplayName(agentId)}</span>;
+function multiAgentLabel(agentId: string, model: string, t: Translate): ReactNode {
+  return <span className="octopus-multi-agent-name" title={model ? t("chat.activity.multiAgent.usesModel", { model }) : undefined}>{multiAgentDisplayName(agentId)}</span>;
 }
 
 function multiAgentPrompt(prompt: string): ReactNode {
   return <span className="octopus-multi-agent-prompt" title={prompt}>{prompt}</span>;
 }
 
-function multiAgentRows(items: MultiAgentActivityItem[]): Array<{ key: string; node: ReactNode }> {
+function activityTemplate(template: string, values: Record<string, ReactNode>): ReactNode[] {
+  return template.split(/(\{\w+\})/g).flatMap((part, index) => {
+    const name = /^\{(\w+)\}$/.exec(part)?.[1];
+    return [name && Object.hasOwn(values, name)
+      ? <Fragment key={`${name}:${index}`}>{values[name]}</Fragment>
+      : part];
+  });
+}
+
+function multiAgentRows(items: MultiAgentActivityItem[], t: Translate): Array<{ key: string; node: ReactNode }> {
   const rows: Array<{ key: string; node: ReactNode }> = [];
   for (const item of items) {
     const ids = multiAgentIds(item);
     const spawnWithInstructions = item.action === "spawnAgent" && item.status === "completed" && Boolean(item.prompt);
     const sendWithPrompt = item.action === "sendInput" && Boolean(item.prompt);
     if (!ids.length) {
-      rows.push({ key: `row-generic-${item.id}`, node: multiAgentRowAction(item.action, item.status) });
+      rows.push({ key: `row-generic-${item.id}`, node: multiAgentRowAction(item.action, item.status, t) });
     } else {
       for (const agentId of ids) {
-        const agent = multiAgentLabel(agentId, item.model);
+        const agent = multiAgentLabel(agentId, item.model, t);
         const node = spawnWithInstructions ? (
-          <span className="octopus-multi-agent-row-nowrap">Created {agent} with the instructions: {multiAgentPrompt(item.prompt)}</span>
+          <span className="octopus-multi-agent-row-nowrap">
+            {activityTemplate(t("chat.activity.multiAgent.createdWithInstructions"), {
+              agent,
+              prompt: multiAgentPrompt(item.prompt),
+            })}
+          </span>
         ) : sendWithPrompt ? (
-          <span className="octopus-multi-agent-row-nowrap">{multiAgentHeaderAction("sendInput", item.status)} {agent}: {multiAgentPrompt(item.prompt)}</span>
+          <span className="octopus-multi-agent-row-nowrap">{multiAgentHeaderAction("sendInput", item.status, 1, t)} {agent}: {multiAgentPrompt(item.prompt)}</span>
         ) : (
-          <>{multiAgentRowAction(item.action, item.status)} {agent}{multiAgentStateSuffix(item, agentId)}</>
+          <>{multiAgentRowAction(item.action, item.status, t)} {agent}{multiAgentStateSuffix(item, agentId, t)}</>
         );
         rows.push({ key: `row-${item.id}-${agentId}`, node });
       }
@@ -573,7 +619,9 @@ function multiAgentRows(items: MultiAgentActivityItem[]): Array<{ key: string; n
     if (!spawnWithInstructions && !sendWithPrompt && item.prompt) {
       rows.push({
         key: `meta-prompt-${item.id}`,
-        node: <span className="octopus-multi-agent-input">Input: {item.prompt}</span>,
+        node: <span className="octopus-multi-agent-input">
+          {activityTemplate(t("chat.activity.multiAgent.input"), { prompt: multiAgentPrompt(item.prompt) })}
+        </span>,
       });
     }
   }
@@ -591,6 +639,14 @@ function subagentGroupStatus(items: SubagentActivityItem[]): string {
   return "started working";
 }
 
+function subagentStatusText(status: string, t: Translate): string {
+  switch (status) {
+    case "interrupted": return t("chat.activity.subagent.interrupted");
+    case "updated": return t("chat.activity.subagent.updated");
+    default: return t("chat.activity.subagent.startedWorking");
+  }
+}
+
 function activityEntryRenderable(entry: ActivityEntry, toolPresentations: ChatToolPresentationIndex): boolean {
   if (entry.family === "reasoning") return false;
   if (!entry.active) return true;
@@ -604,6 +660,7 @@ function ActivityList({ activeSlice, entries, renderActivity }: {
   entries: ActivityEntry[];
   renderActivity: Props["renderActivity"];
 }) {
+  const t = useTranslate();
   return (
     <div className="octopus-agent-activity-list">
       {entries.map((entry) => {
@@ -618,7 +675,7 @@ function ActivityList({ activeSlice, entries, renderActivity }: {
               <div className="octopus-agent-activity-detail-item" key={message.id}>
                 {renderActivity(message)}
               </div>
-            )) : <span className="octopus-agent-activity-empty-detail">{activityLabel(entry)}</span>}
+            )) : <span className="octopus-agent-activity-empty-detail">{activityLabel(entry, t)}</span>}
           </div>
         );
       })}
@@ -815,7 +872,7 @@ function DeferredActivitySummary({ active, summary, summaryKey, transition }: {
   );
 }
 
-function ThinkingFallback({ active = true, label = "Thinking" }: { active?: boolean; label?: string }) {
+function ThinkingFallback({ active = true, label }: { active?: boolean; label: string }) {
   return (
     <div className="octopus-thinking-fallback text-size-chat text-token-conversation-body">
       <span aria-hidden="true" className="h-4 w-0 shrink-0" />
@@ -839,20 +896,24 @@ function providerFailureKind(data: Record<string, unknown>) {
   return undefined;
 }
 
-function providerRetryAdvice(data: Record<string, unknown>) {
+function providerRetryAdvice(data: Record<string, unknown>, t: Translate) {
   const seconds = data.retry_after_seconds;
   return typeof seconds === "number" && Number.isSafeInteger(seconds) && seconds > 0
-    ? formatElapsed(seconds * 1000) : "";
+    ? formatElapsed(seconds * 1000, t) : "";
 }
 
-export function providerFailureCopy(data: Record<string, unknown>) {
+export function providerFailureCopy(data: Record<string, unknown>, t: Translate) {
   const kind = providerFailureKind(data);
   if (!kind) return null;
-  const retry = providerRetryAdvice(data);
+  const retry = providerRetryAdvice(data, t);
+  const title = kind === "quota" ? t("chat.activity.provider.quotaTitle")
+    : kind === "rate" ? t("chat.activity.provider.rateTitle") : t("chat.activity.provider.overloadTitle");
+  const advice = kind === "quota" ? t("chat.activity.provider.quotaAdvice") : t("chat.activity.provider.retryAdvice");
   return {
-    title: kind === "quota" ? "Provider quota exhausted"
-      : kind === "rate" ? "Provider rate limit exceeded" : "Provider is overloaded",
-    advice: `${kind === "quota" ? "Check your provider’s plan or billing limits." : "Try again later."}${retry ? ` Provider reported a ${retry} retry delay.` : ""}`,
+    title,
+    advice: retry
+      ? t("chat.activity.provider.adviceWithRetry", { advice, duration: retry })
+      : advice,
   };
 }
 
@@ -860,7 +921,8 @@ export function TerminalErrorActivity({ message, renderActivity }: {
   message: ChatRenderMessage;
   renderActivity: Props["renderActivity"];
 }) {
-  const known = providerFailureCopy(record(message.eventData));
+  const t = useTranslate();
+  const known = providerFailureCopy(record(message.eventData), t);
   return (
     <aside className="octopus-turn-error">
       <div aria-hidden="true" className="octopus-turn-error-background" />
@@ -880,16 +942,26 @@ export function TerminalErrorActivity({ message, renderActivity }: {
 }
 
 function RetryableErrorActivity({ message }: { message: ChatRenderMessage }) {
+  const t = useTranslate();
   const data = record(message.eventData);
   const attempt = indexedPositiveNumber(data.attempt ?? data.retry_attempt ?? data.retryAttempt);
   const maximum = indexedPositiveNumber(data.max_attempts ?? data.maxAttempts);
   const kind = providerFailureKind(data);
-  const retry = providerRetryAdvice(data);
+  const retry = providerRetryAdvice(data, t);
   const progress = attempt && maximum ? `${attempt}/${maximum}` : "";
-  const suffix = `${progress ? ` ${progress}` : ""}${retry ? ` (provider delay: ${retry})` : ""}`;
-  const label = kind === "rate" ? `Rate limit reached, retrying${suffix}`
-    : kind === "overload" ? `Server is busy, reconnecting${suffix}`
-    : progress ? `Reconnecting${suffix}` : `${message.text || "Reconnecting"}${suffix}`;
+  const withExtras = (base: string) => progress && retry
+    ? t("chat.activity.retry.withProgressAndDelay", { base, progress, delay: retry })
+    : progress
+      ? t("chat.activity.retry.withProgress", { base, progress })
+      : retry
+        ? t("chat.activity.retry.withDelay", { base, delay: retry })
+        : base;
+  const label = kind
+    ? withExtras(kind === "rate" ? t("chat.activity.retry.rateLimit")
+      : kind === "overload" ? t("chat.activity.retry.serverBusy") : t("chat.activity.retry.reconnecting"))
+    : progress
+      ? withExtras(t("chat.activity.retry.reconnecting"))
+      : withExtras(message.text || t("chat.activity.retry.reconnecting"));
   const details = kind ? "" : text(data.additional_details ?? data.additionalDetails);
   return (
     <ActivityDisclosure
@@ -909,6 +981,7 @@ function WorkedForToggle({ elapsed, expanded, onToggle }: {
   expanded: boolean;
   onToggle: () => void;
 }) {
+  const t = useTranslate();
   return (
     <button
       aria-expanded={expanded}
@@ -916,7 +989,7 @@ function WorkedForToggle({ elapsed, expanded, onToggle }: {
       onClick={onToggle}
       type="button"
     >
-      <span className="text-token-conversation-body">Worked for {formatElapsed(elapsed)}</span>
+      <span className="text-token-conversation-body">{t("chat.activity.workedFor", { duration: formatElapsed(elapsed, t) })}</span>
       <Glyph className={`octopus-worked-for-chevron icon-2xs${expanded ? " is-expanded" : ""}`} name="chevronDown" size={12} />
     </button>
   );
@@ -927,13 +1000,15 @@ function WorkedForBoundary({ elapsed, reducedMotion, status }: {
   reducedMotion: boolean;
   status: "working" | "worked" | "stopped" | "interrupted";
 }) {
+  const t = useTranslate();
+  const duration = formatElapsed(elapsed, t);
   const label = status === "working"
-    ? elapsed >= 1_000 ? `Working for ${formatElapsed(elapsed)}` : "Working"
+    ? elapsed >= 1_000 ? t("chat.activity.workingFor", { duration }) : t("chat.activity.working")
     : status === "stopped"
-      ? `You stopped after ${formatElapsed(elapsed)}`
+      ? t("chat.activity.stoppedAfter", { duration })
       : status === "interrupted"
-        ? `Interrupted after ${formatElapsed(elapsed)}`
-        : `Worked for ${formatElapsed(elapsed)}`;
+        ? t("chat.activity.interruptedAfter", { duration })
+        : t("chat.activity.workedFor", { duration });
   return (
     <motion.div
       animate={{ height: "auto", opacity: 1 }}
@@ -1487,7 +1562,7 @@ function uniqueMessages(messages: Array<ChatRenderMessage | undefined>): ChatRen
   });
 }
 
-function completedGroupSummary(entries: ActivityEntry[], toolPresentations: ChatToolPresentationIndex): {
+function completedGroupSummary(entries: ActivityEntry[], toolPresentations: ChatToolPresentationIndex, t: Translate): {
   icon: ActivityGlyph | null;
   label: string;
 } {
@@ -1498,7 +1573,7 @@ function completedGroupSummary(entries: ActivityEntry[], toolPresentations: Chat
   const exec = logical.get("exec") ?? [];
   const dynamicTools = logical.get("dynamic_tool") ?? [];
   const web = logical.get("web") ?? [];
-  const dynamicPresentations = dynamicTools.map((entry) => dynamicToolPresentation(activityDetailMessages(entry)[0], toolPresentations));
+  const dynamicPresentations = dynamicTools.map((entry) => dynamicToolPresentation(activityDetailMessages(entry)[0], toolPresentations, t));
   const dynamicFamilies = dynamicPresentations.map((presentation) => presentation.family);
   const changedPaths = new Set<string>();
   let anonymousFileChanges = 0;
@@ -1520,7 +1595,7 @@ function completedGroupSummary(entries: ActivityEntry[], toolPresentations: Chat
   }
   dynamicTools.forEach((entry, index) => {
     if (dynamicFamilies[index] !== "files") return;
-    const target = dynamicToolPresentation(activityDetailMessages(entry)[0], toolPresentations).target;
+    const target = dynamicToolPresentation(activityDetailMessages(entry)[0], toolPresentations, t).target;
     if (target) changedPaths.add(target);
     else anonymousFileChanges += 1;
   });
@@ -1548,47 +1623,57 @@ function completedGroupSummary(entries: ActivityEntry[], toolPresentations: Chat
   const unnamedMcpCalls = namedMcp.filter(({ name }) => !name).length;
   if (integrationNames.length) {
     const names = new Intl.ListFormat(undefined, { style: "long", type: "conjunction" }).format(integrationNames);
-    segments.push({
-      icon: "plugins",
-      leading: `Used ${names} ${integrationNames.length === 1 ? "integration" : "integrations"}`,
-      following: `used ${names} ${integrationNames.length === 1 ? "integration" : "integrations"}`,
-    });
+    const usedIntegration = t(
+      integrationNames.length === 1 ? "chat.activity.usedIntegration_one" : "chat.activity.usedIntegration_other",
+      { names },
+    );
+    segments.push({ icon: "plugins", leading: usedIntegration, following: lowerFirst(usedIntegration) });
   }
-  pushPluralSegment(segments, unnamedMcpCalls, "Called a tool", "Called tools", "plugins");
+  pushPluralSegment(segments, unnamedMcpCalls, t("chat.activity.calledTool_one"), t("chat.activity.calledTool_other"), "plugins");
   const fileChangeCount = changedPaths.size + anonymousFileChanges;
-  pushPluralSegment(segments, fileChangeCount, "Edited a file", "Edited files", "edit");
+  pushPluralSegment(segments, fileChangeCount, t("chat.activity.editedFile_one"), t("chat.activity.editedFile_other"), "edit");
   if (exploration || searches || listings) {
+    const readFiles = t("chat.activity.readFiles");
     segments.push({
       icon: explorationGroupIcon(entries, toolPresentations),
-      leading: "Read files",
-      following: "read files",
+      leading: readFiles,
+      following: lowerFirst(readFiles),
     });
   }
   for (const kind of ["read", "list", "search"] as const) {
     if (!artifactExploration.some((presentation) => presentation.kind === kind)) continue;
-    const label = kind === "read" ? "Read artifacts" : kind === "list" ? "Listed artifacts" : "Searched artifacts";
-    segments.push({ icon: kind === "list" ? "folder" : kind === "search" ? "search" : "read", leading: label, following: label[0].toLowerCase() + label.slice(1) });
+    const label = kind === "read" ? t("chat.activity.readArtifacts")
+      : kind === "list" ? t("chat.activity.listedArtifacts") : t("chat.activity.searchedArtifacts");
+    segments.push({ icon: kind === "list" ? "folder" : kind === "search" ? "search" : "read", leading: label, following: lowerFirst(label) });
   }
-  pushPluralSegment(segments, commands, "Ran a command", "Ran commands", "terminal");
-  if (web.length || dynamicFamilies.includes("web")) segments.push({ icon: "search", leading: "Searched the web", following: "searched the web" });
+  pushPluralSegment(segments, commands, t("chat.activity.ranCommand_one"), t("chat.activity.ranCommand_other"), "terminal");
+  if (web.length || dynamicFamilies.includes("web")) {
+    const searchedWeb = t("chat.activity.searchedWeb");
+    segments.push({ icon: "search", leading: searchedWeb, following: lowerFirst(searchedWeb) });
+  }
   const genericDynamicLabels = new Map(genericDynamicTools.map((entry) => {
-    const presentation = dynamicToolPresentation(activityDetailMessages(entry)[0], toolPresentations);
-    return [dynamicToolSummary(presentation), dynamicToolGlyph(presentation)] as const;
+    const presentation = dynamicToolPresentation(activityDetailMessages(entry)[0], toolPresentations, t);
+    return [dynamicToolSummary(presentation, t), dynamicToolGlyph(presentation)] as const;
   }));
+  const usedTool = t("chat.activity.usedTool");
   for (const [label, icon] of genericDynamicLabels) {
     segments.push({
       icon,
-      leading: label || "Used a tool",
-      following: label ? label[0].toLocaleLowerCase() + label.slice(1) : "used a tool",
+      leading: label || usedTool,
+      following: label ? label[0].toLocaleLowerCase() + label.slice(1) : lowerFirst(usedTool),
     });
   }
-  if (!segments.length) return { icon: null, label: "Worked" };
+  if (!segments.length) return { icon: null, label: t("chat.activity.worked") };
   return {
     icon: segments[0].icon,
     label: new Intl.ListFormat(undefined, { style: "long", type: "unit" }).format(
       segments.map((segment, index) => index === 0 ? segment.leading : segment.following),
     ),
   };
+}
+
+function lowerFirst(value: string): string {
+  return value ? value[0].toLocaleLowerCase() + value.slice(1) : value;
 }
 
 function pushPluralSegment(
@@ -1600,16 +1685,16 @@ function pushPluralSegment(
 ) {
   if (count <= 0) return;
   const leading = count === 1 ? singular : plural;
-  segments.push({ icon, leading, following: leading[0].toLocaleLowerCase() + leading.slice(1) });
+  segments.push({ icon, leading, following: lowerFirst(leading) });
 }
 
-function activeActivityLabel(entry: ActivityEntry, toolPresentations: ChatToolPresentationIndex): string {
+function activeActivityLabel(entry: ActivityEntry, toolPresentations: ChatToolPresentationIndex, t: Translate): string {
   const message = entry.messages.at(-1);
-  if (!message) return "Thinking";
+  if (!message) return t("chat.activity.thinking");
   const data = record(message.eventData);
-  if (entry.family === "commentary") return "Explaining progress";
-  if (entry.family === "reasoning") return "Thinking";
-  if (entry.family === "plan") return "Updating plan";
+  if (entry.family === "commentary") return t("chat.activity.explainingProgress");
+  if (entry.family === "reasoning") return t("chat.activity.thinking");
+  if (entry.family === "plan") return t("chat.activity.updatingPlan");
   if (entry.family === "exec") {
     const category = execCategory(entry);
     const parsed = record(data.parsed_cmd ?? data.parsedCmd);
@@ -1617,48 +1702,67 @@ function activeActivityLabel(entry: ActivityEntry, toolPresentations: ChatToolPr
     const query = text(parsed.query) || text(parsed.pattern);
     const targetLabel = activityPathBasename(target);
     if (category === "read") {
-      return targetLabel ? `Reading ${targetLabel}` : "Reading files";
+      return targetLabel ? t("chat.activity.readingFile", { name: targetLabel }) : t("chat.activity.readingFiles");
     }
     if (category === "search") {
-      if (targetLabel) return `Searching files in ${targetLabel} folder`;
-      return query ? `Searching for ${query}` : "Searching files";
+      if (targetLabel) return t("chat.activity.searchingFilesIn", { folder: targetLabel });
+      return query ? t("chat.activity.searchingFor", { query }) : t("chat.activity.searchingFiles");
     }
-    if (category === "list") return targetLabel ? `Listing files in ${targetLabel} folder` : "Listing files";
+    if (category === "list") {
+      return targetLabel ? t("chat.activity.listingFilesIn", { folder: targetLabel }) : t("chat.activity.listingFiles");
+    }
     const command = commandText(entry).trim();
-    return command ? `Running ${command}` : "Running command";
+    return command ? t("chat.activity.runningCommand", { command }) : t("chat.activity.runningCommandGeneric");
   }
-  if (entry.family === "files") return "Editing files";
+  if (entry.family === "files") return t("chat.activity.editingFiles");
   if (entry.family === "web") {
-    return webSearchActivityLabel(webSearchActivityDetail(message), true);
+    const detail = webSearchActivityDetail(message);
+    return detail ? t("chat.activity.searchingWebFor", { detail }) : t("chat.activity.searchingWeb");
   }
   if (entry.family === "dynamic_tool") {
-    const presentation = dynamicToolPresentation(activityDetailMessages(entry)[0], toolPresentations);
-    if (presentation.family === "web") return webSearchActivityLabel(presentation.query, true);
+    const presentation = dynamicToolPresentation(activityDetailMessages(entry)[0], toolPresentations, t);
+    if (presentation.family === "web") {
+      return presentation.query ? t("chat.activity.searchingWebFor", { detail: presentation.query }) : t("chat.activity.searchingWeb");
+    }
     if (presentation.family === "read") {
-      if (presentation.targetKind === "artifact") return dynamicToolReadLabel(presentation, true);
+      if (presentation.targetKind === "artifact") {
+        if (presentation.kind === "search") {
+          return presentation.query
+            ? t("chat.activity.searchingArtifactsFor", { query: presentation.query })
+            : t("chat.activity.searchingArtifacts");
+        }
+        if (presentation.kind === "list") return t("chat.activity.listingArtifacts");
+        return t("chat.activity.readingArtifact", { name: presentation.pathLabel || t("chat.activity.targetUnavailable") });
+      }
       if (presentation.kind === "read") {
-        return presentation.pathLabel ? `Reading ${presentation.pathLabel}` : "Reading files";
+        return presentation.pathLabel ? t("chat.activity.readingFile", { name: presentation.pathLabel }) : t("chat.activity.readingFiles");
       }
       if (presentation.kind === "search") {
-        if (presentation.pathLabel) return `Searching files in ${presentation.pathLabel} folder`;
-        return presentation.query ? `Searching for ${presentation.query}` : "Searching files";
+        if (presentation.pathLabel) return t("chat.activity.searchingFilesIn", { folder: presentation.pathLabel });
+        return presentation.query ? t("chat.activity.searchingFor", { query: presentation.query }) : t("chat.activity.searchingFiles");
       }
-      return presentation.pathLabel ? `Listing files in ${presentation.pathLabel} folder` : "Listing files";
+      return presentation.pathLabel ? t("chat.activity.listingFilesIn", { folder: presentation.pathLabel }) : t("chat.activity.listingFiles");
     }
-    if (presentation.family === "files") return presentation.target ? `Editing ${presentation.target}` : "Editing files";
-    if (presentation.family === "exec") return presentation.target ? `Running ${presentation.target}` : "Running command";
-    const target = dynamicToolActivityLabel(entry, toolPresentations);
-    return target || "Using a tool";
+    if (presentation.family === "files") {
+      return presentation.target ? t("chat.activity.editingFile", { target: presentation.target }) : t("chat.activity.editingFiles");
+    }
+    if (presentation.family === "exec") {
+      return presentation.target ? t("chat.activity.runningCommand", { command: presentation.target }) : t("chat.activity.runningCommandGeneric");
+    }
+    const target = dynamicToolActivityLabel(entry, toolPresentations, t);
+    return target || t("chat.activity.usingTool");
   }
   if (entry.family === "mcp" || entry.family === "hooks") {
     const target = [text(data.server), text(data.tool) || text(data.name)].filter(Boolean).join(" · ");
-    return target ? `Calling ${target}` : "Calling tool";
+    return target ? t("chat.activity.callingTool", { target }) : t("chat.activity.callingToolGeneric");
   }
-  if (entry.family === "collaboration") return "Coordinating agents";
-  if (entry.family === "images") return message.eventKind === "image_generation" ? "Generating image" : "Viewing image";
-  if (entry.family === "review") return "Reviewing changes";
-  if (entry.family === "sleep") return "Waiting";
-  return activityLabel(entry);
+  if (entry.family === "collaboration") return t("chat.activity.coordinatingAgents");
+  if (entry.family === "images") {
+    return message.eventKind === "image_generation" ? t("chat.activity.generatingImage") : t("chat.activity.viewingImage");
+  }
+  if (entry.family === "review") return t("chat.activity.reviewingChanges");
+  if (entry.family === "sleep") return t("chat.activity.waiting");
+  return activityLabel(entry, t);
 }
 
 function activityPathBasename(value: string): string {
@@ -1702,39 +1806,42 @@ function explorationActivityEntry(
   return dynamicToolPresentation(activityDetailMessages(entry)[0], toolPresentations).family === "read";
 }
 
-function activityLabel(entry: ActivityEntry): string {
+function activityLabel(entry: ActivityEntry, t: Translate): string {
   const message = entry.messages.at(-1);
-  if (!message) return "Activity";
+  if (!message) return t("chat.activity.activity");
   const data = record(message.eventData);
-  if (entry.family === "compaction") return describeNotice(message) || "Context automatically compacted";
+  if (entry.family === "compaction") return describeNotice(message, t) || t("chat.activity.contextCompactedAuto");
   if (entry.family === "model") {
     const from = text(data.fromModel) || text(data.from_model);
     const to = text(data.toModel) || text(data.to_model);
-    return message.eventKind === "model_rerouted" && (from || to)
-      ? `Model rerouted · ${[from, to].filter(Boolean).join(" → ")}`
-      : message.eventKind === "model_rerouted" ? "Model rerouted" : "Model route verified";
+    const models = [from, to].filter(Boolean).join(" → ");
+    return message.eventKind === "model_rerouted" && models
+      ? t("chat.activity.modelReroutedWith", { models })
+      : message.eventKind === "model_rerouted" ? t("chat.activity.modelRerouted") : t("chat.activity.modelRouteVerified");
   }
-  if (entry.family === "warning") return text(data.message) || message.text || "Warning";
-  if (entry.family === "rate_limits") return "Rate limits updated";
-  if (entry.family === "goal") return `Goal · ${text(data.status) || "updated"}`;
+  if (entry.family === "warning") return text(data.message) || message.text || t("chat.activity.warning");
+  if (entry.family === "rate_limits") return t("chat.activity.rateLimitsUpdated");
+  if (entry.family === "goal") {
+    return t("chat.activity.goalWithStatus", { status: text(data.status) || t("chat.activity.goalUpdated") });
+  }
   if (entry.family === "operator") {
-    if (message.eventKind === "approval") return "Approval requested";
-    if (message.eventKind === "operator_request_resolved") return "Operator request resolved";
-    return "Operator input requested";
+    if (message.eventKind === "approval") return t("chat.activity.approvalRequested");
+    if (message.eventKind === "operator_request_resolved") return t("chat.activity.operatorRequestResolved");
+    return t("chat.activity.operatorInputRequested");
   }
   if (entry.family === "turn_control") {
     const action = text(data.action) || "control";
     const status = text(data.status) || "projected";
-    if (action === "steer") return status === "acknowledged" ? "Steered turn" : "Steer failed";
-    if (action === "stop" || action === "interrupt") return status === "acknowledged" ? "Stopped turn" : "Stop failed";
+    if (action === "steer") return status === "acknowledged" ? t("chat.activity.steeredTurn") : t("chat.activity.steerFailed");
+    if (action === "stop" || action === "interrupt") return status === "acknowledged" ? t("chat.activity.stoppedTurn") : t("chat.activity.stopFailed");
     return `${action} · ${status}`;
   }
-  return message.label || message.text || "Activity";
+  return message.label || message.text || t("chat.activity.activity");
 }
 
-function dynamicToolActivityLabel(entry: ActivityEntry, toolPresentations: ChatToolPresentationIndex): string {
-  const presentation = dynamicToolPresentation(activityDetailMessages(entry)[0], toolPresentations);
-  return dynamicToolSummary(presentation);
+function dynamicToolActivityLabel(entry: ActivityEntry, toolPresentations: ChatToolPresentationIndex, t: Translate): string {
+  const presentation = dynamicToolPresentation(activityDetailMessages(entry)[0], toolPresentations, t);
+  return dynamicToolSummary(presentation, t);
 }
 
 function activitySignature(message: ChatRenderMessage): string {
@@ -1968,28 +2075,32 @@ function latestActivityTime(messages: ChatRenderMessage[]): number | null {
   return latest || null;
 }
 
-function formatElapsed(value: number): string {
+function formatElapsed(value: number, t: Translate): string {
   const seconds = Math.max(0, Math.floor(value / 1_000));
-  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 60) return t("chat.activity.duration.seconds", { seconds });
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
-  if (minutes < 60) return remainder ? `${minutes}m ${remainder}s` : `${minutes}m`;
+  if (minutes < 60) return remainder
+    ? t("chat.activity.duration.minutesSeconds", { minutes, seconds: remainder })
+    : t("chat.activity.duration.minutes", { minutes });
   const hours = Math.floor(minutes / 60);
   const minuteRemainder = minutes % 60;
-  return minuteRemainder ? `${hours}h ${minuteRemainder}m` : `${hours}h`;
+  return minuteRemainder
+    ? t("chat.activity.duration.hoursMinutes", { hours, minutes: minuteRemainder })
+    : t("chat.activity.duration.hours", { hours });
 }
 
-function describeNotice(message: ChatRenderMessage): string {
+function describeNotice(message: ChatRenderMessage, t: Translate): string {
   const data = record(message.eventData);
   const descriptor = [message.label, text(data.type), text(data.event), text(data.action), text(data.status)].join(" ").toLocaleLowerCase();
   if (descriptor.includes("compact")) {
     const source = `${text(data.source)} ${text(data.mode)}`.toLocaleLowerCase();
-    return source.includes("manual") ? "Context compacted" : "Context automatically compacted";
+    return source.includes("manual") ? t("chat.activity.contextCompacted") : t("chat.activity.contextCompactedAuto");
   }
-  if (data.will_retry === true || descriptor.includes("retry")) return activityIsActive(message) ? "Retrying" : "Retried";
+  if (data.will_retry === true || descriptor.includes("retry")) return activityIsActive(message) ? t("chat.activity.retrying") : t("chat.activity.retried");
   if (descriptor.includes("delivery") || descriptor.includes("refused") || data.verdict !== undefined) {
     const verdict = text(data.verdict) || text(data.status);
-    return verdict ? `Artifact delivery · ${verdict}` : "Artifact delivery updated";
+    return verdict ? t("chat.activity.artifactDelivery", { verdict }) : t("chat.activity.artifactDeliveryUpdated");
   }
   return message.text;
 }

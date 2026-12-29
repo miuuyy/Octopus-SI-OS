@@ -41,11 +41,13 @@ import { octopusDiffRawUnsafeCss } from "./octopusDiffUnsafeCss";
 import { SettingsHeading } from "./SettingsHeading";
 import { useAppErrorToast } from "../../toasts";
 import { copyText } from "../../runtimeFormat";
+import { useTranslate } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/catalog";
 
-const themeOptions: Array<{ value: ThemeMode; label: string }> = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
+const themeOptions: Array<{ value: ThemeMode; labelKey: MessageKey }> = [
+  { value: "system", labelKey: "settings.appearance.themeSystem" },
+  { value: "light", labelKey: "settings.appearance.themeLight" },
+  { value: "dark", labelKey: "settings.appearance.themeDark" },
 ];
 
 const themeCardClass = "flex flex-col [&>*:not(:last-child)]:relative [&>*:not(:last-child)]:after:pointer-events-none [&>*:not(:last-child)]:after:absolute [&>*:not(:last-child)]:after:inset-x-4 [&>*:not(:last-child)]:after:bottom-0 [&>*:not(:last-child)]:after:h-px [&>*:not(:last-child)]:after:bg-border [&>*:not(:last-child)]:after:content-[''] overflow-hidden rounded-2xl border border-default";
@@ -134,6 +136,7 @@ function codeThemeAppearancePatch(kind: ThemeKind, id: CodeThemeId): Partial<App
 }
 
 export function AppearanceSection() {
+  const t = useTranslate();
   const appearance = useAppearance();
   const [transferStatus, setTransferStatus] = useState("");
   const [transferError, setTransferError] = useState(false);
@@ -141,10 +144,12 @@ export function AppearanceSection() {
   const [importValue, setImportValue] = useState("");
   useAppErrorToast(transferError ? transferStatus : "");
 
+  const modeName = (mode: ThemeKind) => t(themeModeKey(mode));
+
   async function copyTheme(mode: ThemeKind) {
     try {
       if (!await copyText(themeShareString(appearance, mode))) throw new Error("Clipboard access is unavailable.");
-      setTransferStatus(`${capitalize(mode)} theme copied.`);
+      setTransferStatus(t("settings.appearance.themeCopied", { mode: modeName(mode) }));
       setTransferError(false);
     } catch (error) {
       setTransferStatus(error instanceof Error ? error.message : String(error));
@@ -161,7 +166,7 @@ export function AppearanceSection() {
     if (!importMode) return;
     try {
       setAppearance(readThemeShare(importValue, importMode));
-      setTransferStatus(`${capitalize(importMode)} theme imported.`);
+      setTransferStatus(t("settings.appearance.themeImported", { mode: modeName(importMode) }));
       setTransferError(false);
       setImportMode(null);
       setImportValue("");
@@ -173,16 +178,16 @@ export function AppearanceSection() {
 
   return (
     <section className="settings-section settings-appearance">
-      <SettingsHeading title="Appearance" />
+      <SettingsHeading title={t("settings.appearance.title")} />
 
-      <OcGroup title="Theme">
+      <OcGroup title={t("settings.appearance.themeGroup")}>
         <div className="flex flex-col gap-4">
-          <div aria-label="Theme" className="grid w-68 max-w-full grid-cols-3 gap-4" role="radiogroup">
+          <div aria-label={t("settings.appearance.themeGroupLabel")} className="grid w-68 max-w-full grid-cols-3 gap-4" role="radiogroup">
             {themeOptions.map((option) => (
               <ThemeOption
                 checked={appearance.themeMode === option.value}
                 key={option.value}
-                label={option.label}
+                label={t(option.labelKey)}
                 mode={option.value}
                 onChange={() => setAppearance({ themeMode: option.value })}
               />
@@ -252,7 +257,7 @@ export function AppearanceSection() {
         </div>
       </OcGroup>
 
-      <OcGroup title="Preferences">
+      <OcGroup title={t("settings.appearance.preferencesGroup")}>
         <div
           className={themeCardClass}
           style={{ backgroundColor: "var(--color-background-panel, var(--color-background-primary-soft-alpha))" }}
@@ -261,107 +266,107 @@ export function AppearanceSection() {
             control={(
               <OcSwitch
                 checked={appearance.pointerCursors}
-                label="Use pointer cursors"
+                label={t("settings.appearance.pointerCursors")}
                 onCheckedChange={(pointerCursors) => setAppearance({ pointerCursors })}
               />
             )}
-            description="Change the cursor to a pointer when hovering over interactive elements"
-            label="Use pointer cursors"
+            description={t("settings.appearance.pointerCursorsDescription")}
+            label={t("settings.appearance.pointerCursors")}
           />
           <PreferenceRow
             control={(
               <PreferenceSegmented<MotionMode>
-                label="Reduce motion"
+                label={t("settings.appearance.reduceMotion")}
                 onChange={(motionMode) => setAppearance({ motionMode })}
                 options={[
-                  { value: "system", label: "System" },
-                  { value: "reduce", label: "On" },
-                  { value: "full", label: "Off" },
+                  { value: "system", label: t("settings.appearance.motionSystem") },
+                  { value: "reduce", label: t("settings.appearance.motionOn") },
+                  { value: "full", label: t("settings.appearance.motionOff") },
                 ]}
                 value={appearance.motionMode}
               />
             )}
-            description="Reduce animations or match your system"
-            label="Reduce motion"
+            description={t("settings.appearance.reduceMotionDescription")}
+            label={t("settings.appearance.reduceMotion")}
           />
           <PreferenceRow
             control={(
               <PreferenceSegmented<VoiceOrb>
-                label="Voice orb"
+                label={t("settings.appearance.voiceOrb")}
                 onChange={(voiceOrb) => setAppearance({ voiceOrb })}
                 options={[
-                  { value: "digits", label: "Digits" },
-                  { value: "classic", label: "Classic" },
+                  { value: "digits", label: t("settings.appearance.orbDigits") },
+                  { value: "classic", label: t("settings.appearance.orbClassic") },
                 ]}
                 value={appearance.voiceOrb}
               />
             )}
-            description="The orb Home shows during a voice call"
-            label="Voice orb"
+            description={t("settings.appearance.voiceOrbDescription")}
+            label={t("settings.appearance.voiceOrb")}
           />
           <PreferenceRow
             control={(
               <OcSwitch
                 checked={appearance.octopuses}
-                label="Octopuses"
+                label={t("settings.appearance.octopuses")}
                 onCheckedChange={(octopuses) => setAppearance({ octopuses })}
               />
             )}
-            description="Octopuses swim through the waves on Home and leave when a call starts; on the new-task screen each task's agent swims in its colour"
-            label="Octopuses"
+            description={t("settings.appearance.octopusesDescription")}
+            label={t("settings.appearance.octopuses")}
           />
           <PreferenceRow
             control={(
               <NumberUnitField
-                label="Sans font size"
+                label={t("settings.appearance.uiFontSizeLabel")}
                 max={16}
                 min={11}
                 onChange={(uiFontSize) => setAppearance({ uiFontSize })}
                 value={appearance.uiFontSize}
               />
             )}
-            description="Adjust the base size used for the Octopus UI"
-            label="UI font size"
+            description={t("settings.appearance.uiFontSizeDescription")}
+            label={t("settings.appearance.uiFontSize")}
           />
           <PreferenceRow
             control={(
               <NumberUnitField
-                label="Code font size"
+                label={t("settings.appearance.codeFontSize")}
                 max={20}
                 min={10}
                 onChange={(codeFontSize) => setAppearance({ codeFontSize })}
                 value={appearance.codeFontSize}
               />
             )}
-            description="Adjust the base size used for code across runs and artifacts"
-            label="Code font size"
+            description={t("settings.appearance.codeFontSizeDescription")}
+            label={t("settings.appearance.codeFontSize")}
           />
           <PreferenceRow
             className="gap-6"
             control={(
               <PreferenceSegmented<DiffMarkerStyle>
-                label="Diff markers"
+                label={t("settings.appearance.diffMarkers")}
                 onChange={(diffMarkerStyle) => setAppearance({ diffMarkerStyle })}
                 options={[
-                  { value: "color", label: "Color", ariaLabel: "Color diff markers" },
-                  { value: "symbols", label: "+/-", ariaLabel: "Plus / minus diff markers" },
+                  { value: "color", label: t("settings.appearance.diffColor"), ariaLabel: t("settings.appearance.diffColorLabel") },
+                  { value: "symbols", label: t("settings.appearance.diffSymbols"), ariaLabel: t("settings.appearance.diffSymbolsLabel") },
                 ]}
                 value={appearance.diffMarkerStyle}
               />
             )}
-            description="Show changes using colors or +/− markers"
-            label="Diff markers"
+            description={t("settings.appearance.diffMarkersDescription")}
+            label={t("settings.appearance.diffMarkers")}
           />
           {window.octopusTransport?.platform !== "win32" ? <PreferenceRow
             control={(
               <OcSwitch
                 checked={appearance.fontSmoothing}
-                label="Font smoothing"
+                label={t("settings.appearance.fontSmoothing")}
                 onCheckedChange={(fontSmoothing) => setAppearance({ fontSmoothing })}
               />
             )}
-            description="Use native macOS font anti-aliasing"
-            label="Font smoothing"
+            description={t("settings.appearance.fontSmoothingDescription")}
+            label={t("settings.appearance.fontSmoothing")}
           /> : null}
         </div>
       </OcGroup>
@@ -471,6 +476,7 @@ function systemThemeIsDark(): boolean {
 }
 
 function TonePicker({ mode, background, foreground, onChange }: { mode: ThemeKind; background: string; foreground: string; onChange: (tone: AppearanceTone | null) => void }) {
+  const t = useTranslate();
   const tones = mode === "light" ? lightAppearanceTones : darkAppearanceTones;
   const base = mode === "light"
     ? { surface: defaultAppearance.lightBackground, ink: defaultAppearance.lightForeground }
@@ -479,7 +485,7 @@ function TonePicker({ mode, background, foreground, onChange }: { mode: ThemeKin
     ?? (background.toLowerCase() === base.surface.toLowerCase() && foreground.toLowerCase() === base.ink.toLowerCase() ? "default" : null);
   const swatch = (id: string, label: string, surface: string, raised: string, ink: string, tone: AppearanceTone | null) => (
     <button
-      aria-label={`${label} tone`}
+      aria-label={t("settings.appearance.toneSwatch", { label })}
       aria-pressed={selected === id}
       className="settings-tone"
       key={id}
@@ -494,7 +500,7 @@ function TonePicker({ mode, background, foreground, onChange }: { mode: ThemeKin
     </button>
   );
   return (
-    <div aria-label={`${capitalize(mode)} tone`} className="settings-tones" role="group">
+    <div aria-label={t("settings.appearance.toneGroup", { mode: t(themeModeKey(mode)) })} className="settings-tones" role="group">
       {swatch("default", "Default", base.surface, base.surface, base.ink, null)}
       {tones.map((tone) => swatch(tone.id, tone.label, tone.surface, tone.raised, tone.ink, tone))}
     </div>
@@ -546,7 +552,9 @@ function ThemeEditor({
   onImport: () => void;
   onCopy: () => void;
 }) {
-  const title = `${capitalize(mode)} theme`;
+  const t = useTranslate();
+  const modeLabel = t(themeModeKey(mode));
+  const title = t("settings.appearance.themeTitle", { mode: modeLabel });
   const titleId = `appearance-${mode}-theme`;
   return (
     <section aria-labelledby={titleId}>
@@ -555,11 +563,11 @@ function ThemeEditor({
           className="gap-6 py-3"
           control={(
             <div className="flex items-center gap-2 max-sm:w-full max-sm:flex-wrap max-sm:justify-end">
-              <OcButton aria-label={`Import ${title}`} onClick={onImport} variant="ghost">Import</OcButton>
-              <OcButton aria-label={`Copy ${title}`} onClick={onCopy} variant="ghost">Copy theme</OcButton>
+              <OcButton aria-label={t("settings.appearance.importNamed", { name: title })} onClick={onImport} variant="ghost">{t("settings.appearance.import")}</OcButton>
+              <OcButton aria-label={t("settings.appearance.copyNamed", { name: title })} onClick={onCopy} variant="ghost">{t("settings.appearance.copyTheme")}</OcButton>
               <CodeThemePicker
                 accent={accent}
-                ariaLabel={`${capitalize(mode)} code theme`}
+                ariaLabel={t("settings.appearance.codeThemeLabel", { mode: modeLabel })}
                 background={background}
                 foreground={foreground}
                 onChange={onCodeTheme}
@@ -571,15 +579,15 @@ function ThemeEditor({
           label={<h2 className="font-medium" id={titleId}>{title}</h2>}
         />
         {(mode === "light" ? lightAppearanceTones : darkAppearanceTones).length ? (
-          <ThemeRow control={<TonePicker mode={mode} background={background} foreground={foreground} onChange={onTone} />} label="Tone" />
+          <ThemeRow control={<TonePicker mode={mode} background={background} foreground={foreground} onChange={onTone} />} label={t("settings.appearance.tone")} />
         ) : null}
-        <ThemeRow control={<ColorField label={`${capitalize(mode)} accent color`} onChange={onAccent} value={accent} />} label="Accent" />
-        <ThemeRow control={<ColorField label={`${capitalize(mode)} background color`} onChange={onBackground} value={background} />} label="Background" />
-        <ThemeRow control={<ColorField label={`${capitalize(mode)} ink color`} onChange={onForeground} value={foreground} />} label="Foreground" />
-        <ThemeRow control={<ThemeFontField label={`${capitalize(mode)} UI font`} onChange={onUiFont} placeholder={'-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'} value={uiFont} />} label="UI font" />
-        <ThemeRow control={<ThemeFontField label={`${capitalize(mode)} code font`} onChange={onCodeFont} placeholder={'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace'} value={codeFont} />} label="Code font" />
-        <ThemeRow control={<OcSwitch checked={translucent} label={`${capitalize(mode)} translucent sidebar`} onCheckedChange={onTranslucent} />} label="Translucent sidebar" />
-        <ThemeRow control={<ThemeContrast accent={accent} background={background} label={`${capitalize(mode)} contrast`} onChange={onContrast} value={contrast} />} label="Contrast" />
+        <ThemeRow control={<ColorField label={t("settings.appearance.accentLabel", { mode: modeLabel })} onChange={onAccent} value={accent} />} label={t("settings.appearance.accent")} />
+        <ThemeRow control={<ColorField label={t("settings.appearance.backgroundLabel", { mode: modeLabel })} onChange={onBackground} value={background} />} label={t("settings.appearance.background")} />
+        <ThemeRow control={<ColorField label={t("settings.appearance.foregroundLabel", { mode: modeLabel })} onChange={onForeground} value={foreground} />} label={t("settings.appearance.foreground")} />
+        <ThemeRow control={<ThemeFontField label={t("settings.appearance.uiFontLabel", { mode: modeLabel })} onChange={onUiFont} placeholder={'-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'} value={uiFont} />} label={t("settings.appearance.uiFont")} />
+        <ThemeRow control={<ThemeFontField label={t("settings.appearance.codeFontLabel", { mode: modeLabel })} onChange={onCodeFont} placeholder={'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace'} value={codeFont} />} label={t("settings.appearance.codeFont")} />
+        <ThemeRow control={<OcSwitch checked={translucent} label={t("settings.appearance.translucentLabel", { mode: modeLabel })} onCheckedChange={onTranslucent} />} label={t("settings.appearance.translucentSidebar")} />
+        <ThemeRow control={<ThemeContrast accent={accent} background={background} label={t("settings.appearance.contrastLabel", { mode: modeLabel })} onChange={onContrast} value={contrast} />} label={t("settings.appearance.contrast")} />
       </div>
     </section>
   );
@@ -601,6 +609,7 @@ function ThemeImportDialog({
   value: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const t = useTranslate();
   const valid = mode ? isThemeShareValid(value, mode) : false;
 
   if (!mode) return null;
@@ -612,12 +621,12 @@ function ThemeImportDialog({
       open={Boolean(mode)}
       panelClassName="settings-theme-import-dialog"
     >
-      <OcDialogHeader className="settings-theme-import-header" onClose={onClose} title="Import theme" titleId="appearance-theme-import-title" />
+      <OcDialogHeader className="settings-theme-import-header" onClose={onClose} title={t("settings.appearance.importTheme")} titleId="appearance-theme-import-title" />
       <div className="min-h-0 px-5 pt-3">
         <OcTextField
           inputClassName="font-mono text-sm"
           inputRef={inputRef}
-          label={`${capitalize(mode)} theme share string`}
+          label={t("settings.appearance.themeShareLabel", { mode: t(themeModeKey(mode)) })}
           onChange={(event) => onValueChange(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && valid) {
@@ -633,8 +642,8 @@ function ThemeImportDialog({
         />
       </div>
       <OcDialogFooter className="settings-theme-import-footer">
-        <OcButton onClick={onClose} variant="ghost">Cancel</OcButton>
-        <OcButton disabled={!valid} onClick={onSubmit} variant="primary">Import theme</OcButton>
+        <OcButton onClick={onClose} variant="ghost">{t("common.cancel")}</OcButton>
+        <OcButton disabled={!valid} onClick={onSubmit} variant="primary">{t("settings.appearance.importTheme")}</OcButton>
       </OcDialogFooter>
     </OcDialog>
   );
@@ -769,6 +778,7 @@ function PreferenceRow({
 }
 
 function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const t = useTranslate();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -837,7 +847,7 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
         <button
           aria-expanded={open}
           aria-haspopup="dialog"
-          aria-label={`Choose ${label}`}
+          aria-label={t("settings.appearance.chooseColor", { label })}
           className="h-3.5 w-3.5 shrink-0 rounded-full disabled:cursor-default"
           onClick={() => setOpen((current) => !current)}
           ref={triggerRef}
@@ -858,7 +868,7 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
       </div>
       {open && anchor ? createPortal(
         <OcMenuSurface
-          aria-label={`${label} picker`}
+          aria-label={t("settings.appearance.colorPicker", { label })}
           className="fixed w-auto origin-[var(--radix-popover-content-transform-origin)] outline-hidden"
           data-align="end"
           data-settings-layer="true"
@@ -1100,6 +1110,6 @@ function readableColor(hex: string): "#101010" | "#FFFFFF" {
   return red * 0.299 + green * 0.587 + blue * 0.114 > 155 ? "#101010" : "#FFFFFF";
 }
 
-function capitalize(value: string): string {
-  return `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+function themeModeKey(mode: ThemeKind): MessageKey {
+  return mode === "light" ? "settings.appearance.themeLight" : "settings.appearance.themeDark";
 }

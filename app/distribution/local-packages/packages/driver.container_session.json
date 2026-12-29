@@ -11,7 +11,13 @@
     "description": "A pinned container to start, run commands in, read and write its files, and stop.",
     "developer": "Octopus",
     "category": "worker_environment",
-    "icon": "layers"
+    "icon": "layers",
+    "localized": {
+      "zh-Hans": {
+        "name": "容器会话",
+        "description": "一个固定版本的容器，可启动、在其中运行命令、读写其文件并停止。"
+      }
+    }
   },
   "members": [
     {

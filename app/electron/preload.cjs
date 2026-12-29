@@ -132,6 +132,9 @@ contextBridge.exposeInMainWorld("octopusTransport", {
   appInfo() {
     return ipcRenderer.invoke("octopus:app-info");
   },
+  setInterfaceLanguage(language) {
+    return ipcRenderer.invoke("octopus:interface-language-set", language);
+  },
   updateState() {
     return ipcRenderer.invoke("octopus:update-state");
   },

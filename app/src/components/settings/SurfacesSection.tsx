@@ -11,6 +11,7 @@ import { clientNavigationDestinations } from "../../shell/navigation";
 import type { ClientSurfaceDescriptor } from "../../shell/surfaceTypes";
 import { Glyph } from "../IconGlyphs";
 import { SettingsHeading } from "./SettingsHeading";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import { FactRow } from "./SettingsProviderState";
 
 type CopyState = "idle" | "root" | "document" | "template" | "error";
@@ -28,6 +29,7 @@ export function SurfacesSection({
   surfaceErrors: string[];
   surfaces: ClientSurfaceDescriptor[];
 }) {
+  const t = useTranslate();
   const preferences = useClientPreferences();
   const setClientPreferences = useSetClientPreferences();
   const [selectedDigest, setSelectedDigest] = useState("");
@@ -58,18 +60,18 @@ export function SurfacesSection({
   return (
     <section className="settings-section settings-surfaces-section">
       <SettingsHeading
-        description="Built-in navigation and verified client documents share one renderer registry without becoming runtime truth."
-        title="Surfaces"
+        description={t("settings.surfaces.description")}
+        title={t("settings.section.surfaces")}
       />
 
       <OcGroup
         actions={hiddenNavigationSurfaceIds.length > 0 ? (
           <OcButton onClick={() => setClientPreferences({ hiddenSurfaceIds: preferences.hiddenSurfaceIds.filter((surfaceId) => !navigationSurfaceIds.has(surfaceId)) })} variant="ghost">
-            Show all
+            {t("settings.surfaces.showAll")}
           </OcButton>
         ) : null}
-        description="Choose the additional views shown in Tasks and Dashboard. Primary rail destinations remain available."
-        title="Navigation"
+        description={t("settings.surfaces.navigationGroupDescription")}
+        title={t("settings.surfaces.navigationGroup")}
       >
         <OcCard>
           {navigationSurfaces.map((surface) => {
@@ -81,11 +83,11 @@ export function SurfacesSection({
                   <OcSwitch
                     checked={visible}
                     disabled={required}
-                    label={`Show ${surface.label}`}
+                    label={t("settings.surfaces.showNamed", { name: surface.label })}
                     onCheckedChange={(checked) => setSurfaceVisible(surface.id, checked)}
                   />
                 )}
-                description={required ? "This destination is always available in the navigation rail." : surfaceDescription(surface)}
+                description={required ? t("settings.surfaces.requiredDestination") : surfaceDescription(surface, t)}
                 key={surface.id}
                 label={(
                   <span className="settings-surface-label">
@@ -100,8 +102,8 @@ export function SurfacesSection({
       </OcGroup>
 
       <OcGroup
-        description="Documents are admitted by schema, revision, source digest, and target before entering any workspace, Voice, or Worker Environment renderer."
-        title="Client surface registry"
+        description={t("settings.surfaces.registryGroupDescription")}
+        title={t("settings.surfaces.registryGroup")}
       >
         <OcCard>
           {documents.length ? documents.map((admitted) => {
@@ -110,13 +112,17 @@ export function SurfacesSection({
               <OcSettingsRow
                 control={(
                   <div className="settings-inline-actions">
-                    <OcStatus label={document.release_channel === "stable" ? "Stable" : "Test"} tone={document.release_channel === "stable" ? "success" : "warning"} />
+                    <OcStatus label={document.release_channel === "stable" ? t("settings.surfaces.statusStable") : t("settings.surfaces.statusTest")} tone={document.release_channel === "stable" ? "success" : "warning"} />
                     <OcButton onClick={() => setSelectedDigest(admitted.sourceDigest)} size="sm" variant="ghost">
-                      Details
+                      {t("settings.surfaces.details")}
                     </OcButton>
                   </div>
                 )}
-                description={`${surfaceTargetLabel(document)} · revision ${document.revision} · ${admitted.sourcePath}`}
+                description={t("settings.surfaces.documentLine", {
+                  target: surfaceTargetLabel(document, t),
+                  revision: document.revision,
+                  path: admitted.sourcePath,
+                })}
                 key={admitted.sourceDigest}
                 label={(
                   <span className="settings-surface-label">
@@ -128,13 +134,13 @@ export function SurfacesSection({
             );
           }) : (
             <OcSettingsRow
-              control={<OcStatus label="Empty" tone="muted" />}
+              control={<OcStatus label={t("settings.surfaces.empty")} tone="muted" />}
               description={accessProfile === "live"
-                ? "Administrator admits only stable documents projected from serialized evidence."
+                ? t("settings.surfaces.noDocumentsLive")
                 : accessProfile === "watch"
-                  ? "Watcher mode displays read-only surface documents projected by the remote streamer."
-                  : "Add a .surface.json document to the Test document root to exercise the renderer."}
-              label="No admitted documents"
+                  ? t("settings.surfaces.noDocumentsWatch")
+                  : t("settings.surfaces.noDocumentsLab")}
+              label={t("settings.surfaces.noDocuments")}
             />
           )}
         </OcCard>
@@ -144,70 +150,70 @@ export function SurfacesSection({
         <OcGroup
           actions={(
             <OcButton onClick={() => void copy(JSON.stringify(selected.document, null, 2), "document")} size="sm" variant="ghost">
-              {copyState === "document" ? "Copied" : "Copy document"}
+              {copyState === "document" ? t("settings.surfaces.copied") : t("settings.surfaces.copyDocument")}
             </OcButton>
           )}
-          description="Read-only admission and provenance for the selected renderer document."
+          description={t("settings.surfaces.admissionGroupDescription")}
           title={selected.document.title}
         >
           <OcCard>
-            <FactRow label="Document id" mono value={selected.document.id} />
-            <FactRow label="Target" value={surfaceTargetLabel(selected.document)} />
-            <FactRow label="Release" value={selected.document.release_channel} />
-            <FactRow label="Revision" value={String(selected.document.revision)} />
-            <FactRow label="Source" mono value={selected.sourcePath} />
-            <FactRow label="Digest" mono value={selected.sourceDigest} />
-            <FactRow label="Renderer" value={selected.document.render.kind} />
-            <FactRow label="Verified nodes" value={`${selected.verdict.details.node_count} · depth ${selected.verdict.details.max_depth}`} />
-            {selected.sourceArtifactId ? <FactRow label="Artifact" mono value={selected.sourceArtifactId} /> : null}
-            {selected.sourceRunId ? <FactRow label="Run" mono value={selected.sourceRunId} /> : null}
-            {selected.sourceInterfaceId ? <FactRow label="Interface" mono value={selected.sourceInterfaceId} /> : null}
+            <FactRow label={t("settings.surfaces.factDocumentId")} mono value={selected.document.id} />
+            <FactRow label={t("settings.surfaces.factTarget")} value={surfaceTargetLabel(selected.document, t)} />
+            <FactRow label={t("settings.surfaces.factRelease")} value={selected.document.release_channel} />
+            <FactRow label={t("settings.surfaces.factRevision")} value={String(selected.document.revision)} />
+            <FactRow label={t("settings.surfaces.factSource")} mono value={selected.sourcePath} />
+            <FactRow label={t("settings.surfaces.factDigest")} mono value={selected.sourceDigest} />
+            <FactRow label={t("settings.surfaces.factRenderer")} value={selected.document.render.kind} />
+            <FactRow label={t("settings.surfaces.factVerifiedNodes")} value={t("settings.surfaces.verifiedNodesValue", { count: selected.verdict.details.node_count, depth: selected.verdict.details.max_depth })} />
+            {selected.sourceArtifactId ? <FactRow label={t("settings.surfaces.factArtifact")} mono value={selected.sourceArtifactId} /> : null}
+            {selected.sourceRunId ? <FactRow label={t("settings.surfaces.factRun")} mono value={selected.sourceRunId} /> : null}
+            {selected.sourceInterfaceId ? <FactRow label={t("settings.surfaces.factInterface")} mono value={selected.sourceInterfaceId} /> : null}
           </OcCard>
         </OcGroup>
       ) : null}
 
       <OcGroup
         description={accessProfile === "lab"
-          ? "Test watches this directory and atomically rematerializes only documents that pass the complete verifier contract."
+          ? t("settings.surfaces.transportDescriptionLab")
           : accessProfile === "watch"
-            ? "Watcher mode receives read-only surface snapshots from the connected streamer."
-            : "Administrator reads stable surface documents from projection evidence; local authoring is intentionally unavailable."}
-        title="Document transport"
+            ? t("settings.surfaces.transportDescriptionWatch")
+            : t("settings.surfaces.transportDescriptionLive")}
+        title={t("settings.surfaces.transportGroup")}
       >
         <OcCard>
           <OcSettingsRow
             control={(
               <OcButton disabled={!documentRoot} onClick={() => void copy(documentRoot, "root")} size="sm" variant="secondary">
-                {copyState === "root" ? "Copied" : "Copy path"}
+                {copyState === "root" ? t("settings.surfaces.copied") : t("settings.surfaces.copyPath")}
               </OcButton>
             )}
-            description={documentRoot || "The current process did not report a document root."}
-            label="Document root"
+            description={documentRoot || t("settings.surfaces.documentRootMissing")}
+            label={t("settings.surfaces.documentRoot")}
           />
           {accessProfile === "lab" ? (
             <OcSettingsRow
               control={(
                 <OcButton onClick={() => void copy(JSON.stringify(testWidgetTemplate(), null, 2), "template")} size="sm" variant="secondary">
-                  {copyState === "template" ? "Copied" : "Copy template"}
+                  {copyState === "template" ? t("settings.surfaces.copied") : t("settings.surfaces.copyTemplate")}
                 </OcButton>
               )}
-              description="Copies a minimal native Voice widget that can be saved as a root-level .surface.json file."
-              label="Starter document"
+              description={t("settings.surfaces.starterDocumentDescription")}
+              label={t("settings.surfaces.starterDocument")}
             />
           ) : null}
           {copyState === "error" ? (
             <OcSettingsRow
-              control={<OcStatus label="Copy failed" tone="danger" />}
-              description="The desktop clipboard bridge refused the operation."
-              label="Clipboard"
+              control={<OcStatus label={t("settings.surfaces.copyFailed")} tone="danger" />}
+              description={t("settings.surfaces.clipboardRefused")}
+              label={t("settings.surfaces.clipboard")}
             />
           ) : null}
           {surfaceErrors.slice(0, 4).map((error) => (
             <OcSettingsRow
-              control={<OcStatus label="Refused" tone="danger" />}
+              control={<OcStatus label={t("settings.surfaces.refused")} tone="danger" />}
               description={error}
               key={error}
-              label="Surface document"
+              label={t("settings.surfaces.surfaceDocument")}
             />
           ))}
         </OcCard>
@@ -216,12 +222,12 @@ export function SurfacesSection({
   );
 }
 
-function surfaceTargetLabel(document: ClientSurfaceDocument): string {
+function surfaceTargetLabel(document: ClientSurfaceDocument, t: Translate): string {
   const target = document.target;
-  if (target.kind === "voice.widget") return `Voice widget · ${target.slot}`;
-  if (target.kind === "voice.window") return `Voice window · ${target.slot}`;
-  if (target.kind === "workspace.surface") return `${target.placements.join(" + ")} placement`;
-  return `Worker Environment · ${target.worker_environment_id}`;
+  if (target.kind === "voice.widget") return t("settings.surfaces.targetVoiceWidget", { slot: target.slot });
+  if (target.kind === "voice.window") return t("settings.surfaces.targetVoiceWindow", { slot: target.slot });
+  if (target.kind === "workspace.surface") return t("settings.surfaces.targetPlacement", { placements: target.placements.join(" + ") });
+  return t("settings.surfaces.targetWorkerEnvironment", { id: target.worker_environment_id });
 }
 
 function testWidgetTemplate(): ClientSurfaceDocument {
@@ -263,23 +269,23 @@ function testWidgetTemplate(): ClientSurfaceDocument {
   };
 }
 
-function surfaceDescription(surface: ClientSurfaceDescriptor): string {
+function surfaceDescription(surface: ClientSurfaceDescriptor, t: Translate): string {
   switch (surface.rendererKind) {
     case "builtin.dashboard":
-      return "Execution environments, runs, bindings, and topology.";
+      return t("settings.surfaces.descriptionDashboard");
     case "builtin.registry":
-      return "Artifact, mark, run, and descriptor projections.";
+      return t("settings.surfaces.descriptionRegistry");
     case "builtin.worker_environments":
-      return "Declared worker environment kinds and live instances.";
+      return t("settings.surfaces.descriptionWorkerEnvironments");
     case "builtin.event_log":
-      return "Artifact movements and evidence from the ledger.";
+      return t("settings.surfaces.descriptionEventLog");
     case "builtin.applications":
-      return "Installed interface-first packages and their project availability.";
+      return t("settings.surfaces.descriptionApplications");
     case "builtin.drivers":
-      return "Worker-environment kinds, project setup, doors, tools, and live rooms.";
+      return t("settings.surfaces.descriptionDrivers");
     default:
       return surface.description ?? (surface.source === "client"
-        ? "Client-defined projection surface."
-        : "Dashboard projection surface.");
+        ? t("settings.surfaces.descriptionClient")
+        : t("settings.surfaces.descriptionDashboardSurface"));
   }
 }

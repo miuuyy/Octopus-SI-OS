@@ -11,7 +11,13 @@
     "description": "Open coding models through an OpenCode Go subscription key.",
     "developer": "OpenCode",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "OpenCode Go",
+        "description": "通过 OpenCode Go 订阅 Key 使用开放编码模型。"
+      }
+    }
   },
   "members": [
     {

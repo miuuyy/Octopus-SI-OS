@@ -11,7 +11,13 @@
     "description": "MiniMax models through a mainland China MiniMax key.",
     "developer": "MiniMax",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "MiniMax 中国",
+        "description": "通过中国大陆版 MiniMax Key 使用 MiniMax 模型。"
+      }
+    }
   },
   "members": [
     {

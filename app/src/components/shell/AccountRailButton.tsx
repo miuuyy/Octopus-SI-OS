@@ -12,6 +12,7 @@ import { MessageTooltip } from "../chat/MessageTooltip";
 import { useChatgptAccount } from "../../account/useChatgptAccount";
 import { useChatgptUsage } from "../../account/useChatgptUsage";
 import { accountPlanLabel, accountRemainingLabel, accountUsageGroups } from "../../account/chatgptUsageModel";
+import { useTranslate } from "../../i18n/I18nProvider";
 import { activeChatgptSession, chatgptWorkspaceLabel } from "../../account/chatgptWorkspaces";
 import "../account/account.css";
 
@@ -32,6 +33,7 @@ export function AccountRailButton({
   onOpenSettings: (section?: string) => void;
   onSwitchProfile?: (request: OctopusClientProfileSwitchRequest) => void;
 }) {
+  const t = useTranslate();
   const state = useChatgptAccount(accessProfile === "live");
   const { account } = state;
   const trigger = useRef<HTMLButtonElement>(null);
@@ -64,18 +66,18 @@ export function AccountRailButton({
     document.getElementById("settings-search")?.focus({ preventScroll: true });
   }, [open]);
   const name = accessProfile === "watch"
-    ? watcherProfile?.name || "Watcher"
+    ? watcherProfile?.name || t("shell.accountRailButton.watcher")
     : accessProfile === "lab"
-      ? "Test"
-      : "Administrator";
+      ? t("shell.account.test")
+      : t("shell.account.administrator");
   const accountLabel = accessProfile === "watch"
-    ? `Watching · ${watcherProfile ? `${watcherProfile.host}:${watcherProfile.port}` : "remote stream"}`
+    ? t("shell.accountRailButton.watchingTarget", { target: watcherProfile ? `${watcherProfile.host}:${watcherProfile.port}` : t("shell.accountRailButton.remoteStream") })
     : accessProfile !== "live"
-      ? "Octopus OS · Test Lab"
-      : state.loading && !account ? "Checking ChatGPT…" : account?.signedIn
+      ? t("shell.accountRailButton.testLab")
+      : state.loading && !account ? t("shell.accountRailButton.checkingChatgpt") : account?.signedIn
         ? `ChatGPT${account.planType ? ` ${accountPlanLabel(account.planType)}` : ""}${account.workspaceName ? ` · ${account.workspaceName}` : ""}`
-        : account ? "ChatGPT disconnected" : "ChatGPT unavailable";
-  const usageWindow = usage.value ? accountUsageGroups(usage.value)[0]?.windows.find((row) => row.reported && row.remaining !== null) : undefined;
+        : account ? t("shell.accountRailButton.chatgptDisconnected") : t("shell.accountRailButton.chatgptUnavailable");
+  const usageWindow = usage.value ? accountUsageGroups(usage.value, t)[0]?.windows.find((row) => row.reported && row.remaining !== null) : undefined;
   const openSettings = (section?: string) => { openingSettings.current = true; trigger.current?.focus(); onOpenSettings(section); };
   const accountBusy = state.action !== "idle" || state.loading;
   async function switchWorkspace(sessionId: string, accountId: string) {
@@ -94,11 +96,11 @@ export function AccountRailButton({
 
   return (
     <div className="navigation-rail-account">
-      <MessageTooltip label={accessProfile === "watch" ? `Watching ${name}` : "Account"} side="bottom" delayMs={300} disabled={open}>
+      <MessageTooltip label={accessProfile === "watch" ? t("shell.accountRailButton.watchingName", { name }) : t("shell.accountRailButton.accountTooltip")} side="bottom" delayMs={300} disabled={open}>
         <button
           aria-expanded={open}
           aria-haspopup="menu"
-          aria-label={`Account: ${name}`}
+          aria-label={t("shell.account.accountNamed", { name })}
           className="oc-octopus-icon-control top-dock-account-btn no-drag"
           data-appearance="rail"
           data-state={open ? "open" : "closed"}
@@ -113,38 +115,38 @@ export function AccountRailButton({
           type="button"
         >{avatar}</button>
       </MessageTooltip>
-      <MessageTooltip asChild label={storageBlocked ? runtimeHost.storageHealth!.message || "Home storage unavailable" : connected ? (accessProfile === "watch" ? "Remote stream connected" : "Runtime connected") : runtimeHost.error || runtimeHost.phase} side="bottom" delayMs={300}><span
-        aria-label={storageBlocked ? "Home storage unavailable" : connected ? (accessProfile === "watch" ? "Remote stream connected" : "Runtime connected") : "Runtime unavailable"}
+      <MessageTooltip asChild label={storageBlocked ? runtimeHost.storageHealth!.message || t("shell.accountRailButton.homeStorageUnavailable") : connected ? (accessProfile === "watch" ? t("shell.accountRailButton.remoteStreamConnected") : t("shell.accountRailButton.runtimeConnected")) : runtimeHost.error || runtimeHost.phase} side="bottom" delayMs={300}><span
+        aria-label={storageBlocked ? t("shell.accountRailButton.homeStorageUnavailable") : connected ? (accessProfile === "watch" ? t("shell.accountRailButton.remoteStreamConnected") : t("shell.accountRailButton.runtimeConnected")) : t("shell.accountRailButton.runtimeUnavailable")}
         className={`sidebar-runtime-dot navigation-rail-account-status${connected ? " is-ready" : storageBlocked || runtimeHost.phase === "degraded" ? " is-error" : ""}`}
         role="status"
       /></MessageTooltip>
-      <OcDropdown align="end" anchorRef={trigger} aria-label="Account" className="account-menu" contentWidth="sidebar" open={open} onOpenChange={setOpen} onCloseAutoFocus={(event) => {
+      <OcDropdown align="end" anchorRef={trigger} aria-label={t("shell.accountRailButton.accountMenu")} className="account-menu" contentWidth="sidebar" open={open} onOpenChange={setOpen} onCloseAutoFocus={(event) => {
         if (openingSettings.current) event.preventDefault();
       }} side="bottom" sideOffset={6}>
         <div className="account-menu-identity">{avatar}<div><strong>{name}</strong><small>{accountLabel}</small></div></div>
-        {listAccounts && sessionsLoading && !session ? <OcMenuItem disabled label="Loading accounts…" role="menuitem" /> : null}
-        {listAccounts && !sessionsLoading && sessionsError && !session ? <OcMenuItem descriptionAllowWrap disabled description={sessionsError} label="Workspaces unavailable" role="menuitem" /> : null}
+        {listAccounts && sessionsLoading && !session ? <OcMenuItem disabled label={t("shell.accountRailButton.loadingAccounts")} role="menuitem" /> : null}
+        {listAccounts && !sessionsLoading && sessionsError && !session ? <OcMenuItem descriptionAllowWrap disabled description={sessionsError} label={t("shell.accountRailButton.workspacesUnavailable")} role="menuitem" /> : null}
         {listAccounts && session && session.workspaces.length > 1 ? session.workspaces.map((workspace) => <OcMenuItem key={workspace.accountId}
           aria-checked={workspace.accountId === session.selectedWorkspaceId} disabled={accountBusy} label={chatgptWorkspaceLabel(workspace)} role="menuitemradio"
           selected={workspace.accountId === session.selectedWorkspaceId}
           onClick={() => { if (workspace.accountId !== session.selectedWorkspaceId) void switchWorkspace(session.sessionId, workspace.accountId); }} />) : null}
         {accessProfile === "live" && account?.signedIn ? (
           <>
-            <OcMenuItem disabled={accountBusy} label="Add account" leadingIcon="plus" onClick={addAccount} role="menuitem" />
+            <OcMenuItem disabled={accountBusy} label={t("shell.accountRailButton.addAccount")} leadingIcon="plus" onClick={addAccount} role="menuitem" />
             <div className="account-menu-separator" role="separator" />
-            <OcMenuItem label="Usage" leadingIcon="usage" onClick={() => openSettings("account")} role="menuitem"
-              trailing={usageWindow ? <span className="whitespace-nowrap text-token-description-foreground">{accountRemainingLabel(usageWindow.remaining)}</span> : undefined} />
+            <OcMenuItem label={t("shell.accountRailButton.usage")} leadingIcon="usage" onClick={() => openSettings("account")} role="menuitem"
+              trailing={usageWindow ? <span className="whitespace-nowrap text-token-description-foreground">{accountRemainingLabel(usageWindow.remaining, t)}</span> : undefined} />
           </>
         ) : null}
         {canSwitchProfiles ? (
           <>
             <div className="account-menu-separator" role="separator" />
-            <OcMenuSectionLabel>Profiles</OcMenuSectionLabel>
-            {watchProfilesError ? <OcMenuItem disabled label="Watcher profiles unavailable" description={watchProfilesError} role="menuitem" /> : null}
+            <OcMenuSectionLabel>{t("shell.account.profiles")}</OcMenuSectionLabel>
+            {watchProfilesError ? <OcMenuItem disabled label={t("shell.account.watcherUnavailable")} description={watchProfilesError} role="menuitem" /> : null}
             {accessProfile !== "live" ? (
               <OcMenuItem
-                description="Unlock with password"
-                label="Administrator"
+                description={t("shell.account.unlockWithPassword")}
+                label={t("shell.account.administrator")}
                 leadingIcon="user"
                 onClick={() => { setOpen(false); onLogOut(); }}
                 role="menuitem"
@@ -153,8 +155,8 @@ export function AccountRailButton({
             {onSwitchProfile ? (
               <OcMenuItem
                 aria-checked={accessProfile === "lab"}
-                description="Isolated test lab"
-                label="Test"
+                description={t("shell.account.isolatedTestLab")}
+                label={t("shell.account.test")}
                 leadingIcon="flask"
                 onClick={() => {
                   setOpen(false);
@@ -185,7 +187,7 @@ export function AccountRailButton({
             }) : null}
             {onAddWatcher ? (
               <OcMenuItem
-                label="Add watcher profile…"
+                label={t("shell.account.addWatcher")}
                 leadingIcon="plus"
                 onClick={() => { setOpen(false); onAddWatcher(); }}
                 role="menuitem"
@@ -194,7 +196,7 @@ export function AccountRailButton({
           </>
         ) : null}
         <div className="account-menu-separator" role="separator" />
-        <OcMenuItem label={accessProfile === "watch" ? "Leave watcher" : "Lock Octopus"} leadingIcon="logOut" onClick={onLogOut} role="menuitem" />
+        <OcMenuItem label={accessProfile === "watch" ? t("shell.account.leaveWatcher") : t("shell.account.lock")} leadingIcon="logOut" onClick={onLogOut} role="menuitem" />
       </OcDropdown>
     </div>
   );

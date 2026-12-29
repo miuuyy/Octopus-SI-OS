@@ -1,4 +1,5 @@
 import type { GlyphName } from "../components/IconGlyphs";
+import type { MessageKey } from "../i18n/catalog";
 import type { OctopusClientAccessProfile } from "../electron";
 import type { ClientSurfaceDescriptor } from "./surfaceTypes";
 import { profileStorageKey } from "./clientWorkspaces";
@@ -8,6 +9,7 @@ export type ClientNavigationSection = "home" | "tasks" | "dashboard" | "inbox" |
 export type ClientNavigationDestination = Readonly<{
   id: ClientNavigationSection;
   label: string;
+  labelKey: MessageKey;
   surfaceId: string;
   glyph: GlyphName;
   selectedGlyph: GlyphName;
@@ -17,12 +19,12 @@ export type ClientNavigationDestination = Readonly<{
 export const NAVIGATION_RAIL_WIDTH = 0;
 
 export const clientNavigationDestinations: readonly ClientNavigationDestination[] = [
-  { id: "home", label: "Home", surfaceId: "voice", glyph: "home", selectedGlyph: "homeFilled", sidebar: false },
-  { id: "tasks", label: "Tasks", surfaceId: "chat", glyph: "tasks", selectedGlyph: "tasksFilled", sidebar: true },
-  { id: "inbox", label: "Inbox", surfaceId: "inbox", glyph: "bell", selectedGlyph: "bellFilled", sidebar: true },
-  { id: "applications", label: "Applications", surfaceId: "applications", glyph: "applicationsRail", selectedGlyph: "applicationsRailFilled", sidebar: false },
-  { id: "drivers", label: "Drivers", surfaceId: "drivers", glyph: "driversRail", selectedGlyph: "driversRailFilled", sidebar: false },
-  { id: "dashboard", label: "Dashboard", surfaceId: "dashboard", glyph: "dashboardRail", selectedGlyph: "dashboardRailFilled", sidebar: false },
+  { id: "home", label: "Home", labelKey: "nav.home", surfaceId: "voice", glyph: "home", selectedGlyph: "homeFilled", sidebar: false },
+  { id: "tasks", label: "Tasks", labelKey: "nav.tasks", surfaceId: "chat", glyph: "tasks", selectedGlyph: "tasksFilled", sidebar: true },
+  { id: "inbox", label: "Inbox", labelKey: "nav.inbox", surfaceId: "inbox", glyph: "bell", selectedGlyph: "bellFilled", sidebar: true },
+  { id: "applications", label: "Applications", labelKey: "nav.applications", surfaceId: "applications", glyph: "applicationsRail", selectedGlyph: "applicationsRailFilled", sidebar: false },
+  { id: "drivers", label: "Drivers", labelKey: "nav.drivers", surfaceId: "drivers", glyph: "driversRail", selectedGlyph: "driversRailFilled", sidebar: false },
+  { id: "dashboard", label: "Dashboard", labelKey: "nav.dashboard", surfaceId: "dashboard", glyph: "dashboardRail", selectedGlyph: "dashboardRailFilled", sidebar: false },
 ];
 
 export function navigationSectionForSurface(surface: Pick<ClientSurfaceDescriptor, "id" | "placements">): ClientNavigationSection {

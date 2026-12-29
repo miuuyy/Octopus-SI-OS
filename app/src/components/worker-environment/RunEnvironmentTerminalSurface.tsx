@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { WorkerEnvironmentProjection, WorkerEnvironmentSurfaceProjection } from "../../data/topology";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
+import { statusText } from "../../statusText";
 import {
   OctopusTerminal,
   type OctopusTerminalSession,
@@ -20,12 +22,13 @@ export function TerminalSurface({ active, environment, surface }: {
   environment: WorkerEnvironmentProjection;
   surface?: WorkerEnvironmentSurfaceProjection;
 }) {
+  const t = useTranslate();
   if (!surface) {
     return (
       <LiveSurfaceEmpty
-        detail="Terminal appears when this room projects an interactive stream or a durable transcript."
+        detail={t("workerEnv.runEnvironmentTerminalSurface.noTerminalSurfaceDetail")}
         glyph="terminal"
-        title="No terminal surface"
+        title={t("workerEnv.runEnvironmentTerminalSurface.noTerminalSurface")}
       />
     );
   }
@@ -39,9 +42,9 @@ export function TerminalSurface({ active, environment, surface }: {
     if (protocol !== "xterm.websocket" || surface.readOnly || !validWebSocketUrl(surface.viewerUrl)) {
       return (
         <LiveSurfaceEmpty
-          detail={dataText(surface.data, "detail") || "The exact projected terminal surface does not expose a supported writable WebSocket stream."}
+          detail={dataText(surface.data, "detail") || t("workerEnv.runEnvironmentTerminalSurface.unsupportedStreamDetail")}
           glyph="terminal"
-          title="Terminal unavailable"
+          title={t("workerEnv.runEnvironmentTerminalSurface.terminalUnavailable")}
         />
       );
     }
@@ -54,9 +57,9 @@ export function TerminalSurface({ active, environment, surface }: {
 
   return (
     <LiveSurfaceEmpty
-      detail={dataText(surface.data, "unavailable") || dataText(surface.data, "detail") || "This room projected terminal evidence in a format the client cannot render."}
+      detail={dataText(surface.data, "unavailable") || dataText(surface.data, "detail") || t("workerEnv.runEnvironmentTerminalSurface.evidenceUnavailableDetail")}
       glyph="terminal"
-      title="Terminal evidence unavailable"
+      title={t("workerEnv.runEnvironmentTerminalSurface.evidenceUnavailable")}
     />
   );
 }
@@ -66,6 +69,7 @@ function ProcessRoomTerminal({ active, environment, surface }: {
   environment: WorkerEnvironmentProjection;
   surface: WorkerEnvironmentSurfaceProjection;
 }) {
+  const t = useTranslate();
   const [connectionError, setConnectionError] = useState("");
   const [viewer, setViewer] = useState<ProcessViewerTerminalState | null>(null);
   const [manualControlConfirmed, setManualControlConfirmed] = useState(() => (
@@ -83,7 +87,7 @@ function ProcessRoomTerminal({ active, environment, surface }: {
     [environment.id, surface.id],
   );
   const warning = dataText(surface.data, "warning")
-    || "Manual terminal control is direct room I/O and is not Octopus artifact evidence.";
+    || t("workerEnv.runEnvironmentTerminalSurface.manualTerminalWarning");
   const state = viewer?.state;
   const status = state?.status || dataText(surface.data, "process_status") || surface.status;
   const tty = state ? state.tty && !surface.readOnly : surface.data.tty === true && !surface.readOnly;
@@ -105,33 +109,33 @@ function ProcessRoomTerminal({ active, environment, surface }: {
           <span title={surface.root || environment.root || environment.label}>
             {surface.root || environment.root || environment.label}
           </span>
-          <small>{tty ? statusLabel(status, state?.exitCode ?? null, state?.closed ?? false) : `Output · ${statusLabel(status, state?.exitCode ?? null, state?.closed ?? false)}`}</small>
+          <small>{tty ? statusLabel(status, state?.exitCode ?? null, state?.closed ?? false, t) : t("workerEnv.runEnvironmentTerminalSurface.outputWithStatus", { status: statusLabel(status, state?.exitCode ?? null, state?.closed ?? false, t) })}</small>
         </div>
         {manualControlAvailable ? <div className="we-terminal-actions">
           {running ? (
             <>
-              <button onClick={() => control(() => session.interrupt())} type="button">Interrupt</button>
-              <button onClick={() => control(() => session.terminate())} type="button">Terminate</button>
+              <button onClick={() => control(() => session.interrupt())} type="button">{t("workerEnv.runEnvironmentTerminalSurface.interrupt")}</button>
+              <button onClick={() => control(() => session.terminate())} type="button">{t("workerEnv.runEnvironmentTerminalSurface.terminate")}</button>
             </>
           ) : null}
           {tty && state?.restartAvailable ? (
             <button onClick={() => control(() => {
               setConnectionError("");
               session.restart();
-            })} type="button">Restart</button>
+            })} type="button">{t("workerEnv.runEnvironmentTerminalSurface.restart")}</button>
           ) : null}
           {state?.startNewShellAvailable ? (
             <button onClick={() => control(() => {
               setConnectionError("");
               session.startNewShell();
-            })} type="button">New shell</button>
+            })} type="button">{t("workerEnv.runEnvironmentTerminalSurface.newShell")}</button>
           ) : null}
         </div> : null}
       </div>
       {manualControlAvailable && !manualControlConfirmed ? (
         <div className="we-terminal-manual-warning" role="note">
           <span>{warning}</span>
-          <button onClick={confirmManualControl} type="button">Continue</button>
+          <button onClick={confirmManualControl} type="button">{t("workerEnv.runEnvironmentTerminalSurface.continue")}</button>
         </div>
       ) : null}
       <div className="we-terminal-session">
@@ -143,7 +147,7 @@ function ProcessRoomTerminal({ active, environment, surface }: {
         />
         {connectionError ? (
           <div className="we-terminal-connection-state" role="alert">
-            <div><strong>{tty ? "Terminal disconnected" : "Output disconnected"}</strong><span>{connectionError}</span></div>
+            <div><strong>{tty ? t("workerEnv.runEnvironmentTerminalSurface.terminalDisconnected") : t("workerEnv.runEnvironmentTerminalSurface.outputDisconnected")}</strong><span>{connectionError}</span></div>
           </div>
         ) : null}
       </div>
@@ -151,14 +155,14 @@ function ProcessRoomTerminal({ active, environment, surface }: {
   );
 }
 
-function statusLabel(status: string, exitCode: number | null, closed: boolean): string {
+function statusLabel(status: string, exitCode: number | null, closed: boolean, t: Translate): string {
   const normalized = status.trim().toLowerCase();
-  if (normalized === "exited") return exitCode == null ? "Exited" : `Exited ${exitCode}`;
-  if (normalized === "failed") return "Failed";
-  if (closed || normalized === "closed") return "Closed";
-  if (normalized === "running") return "Running";
-  if (normalized === "ready") return "Ready";
-  if (!normalized || normalized === "unavailable" || normalized === "not projected") return "Unavailable";
+  if (normalized === "exited") return exitCode == null ? t("workerEnv.runEnvironmentTerminalSurface.exited") : t("workerEnv.runEnvironmentTerminalSurface.exitedWithCode", { code: exitCode });
+  if (normalized === "failed") return statusText("failed", t);
+  if (closed || normalized === "closed") return statusText("closed", t);
+  if (normalized === "running") return statusText("running", t);
+  if (normalized === "ready") return statusText("ready", t);
+  if (!normalized || normalized === "unavailable" || normalized === "not projected") return statusText("unavailable", t);
   return normalized.replaceAll("_", " ").replace(/(^|\s)\S/g, (letter) => letter.toUpperCase());
 }
 
@@ -167,9 +171,10 @@ function LiveTerminal({ active, environment, surface }: {
   environment: WorkerEnvironmentProjection;
   surface: WorkerEnvironmentSurfaceProjection;
 }) {
+  const t = useTranslate();
   const [generation, setGeneration] = useState(0);
   const [connection, setConnection] = useState<WebSocketTerminalState>({
-    detail: "Opening the projected terminal socket…",
+    detail: t("workerEnv.runEnvironmentTerminalSurface.openingTerminalSocket"),
     state: "connecting",
   });
   const session = useMemo(
@@ -178,8 +183,8 @@ function LiveTerminal({ active, environment, surface }: {
   );
 
   useEffect(() => {
-    setConnection({ detail: "Opening the projected terminal socket…", state: "connecting" });
-  }, [generation, surface.id, surface.viewerUrl]);
+    setConnection({ detail: t("workerEnv.runEnvironmentTerminalSurface.openingTerminalSocket"), state: "connecting" });
+  }, [generation, surface.id, surface.viewerUrl, t]);
 
   const retryable = connection.state === "failed" || connection.state === "disconnected";
   return (
@@ -194,13 +199,13 @@ function LiveTerminal({ active, environment, surface }: {
         {connection.state !== "connected" ? (
           <div className="we-terminal-connection-state" role={retryable ? "alert" : "status"}>
             <div>
-              <strong>{connection.state === "connecting" ? "Connecting to room terminal" : "Room terminal disconnected"}</strong>
+              <strong>{connection.state === "connecting" ? t("workerEnv.runEnvironmentTerminalSurface.connectingToRoomTerminal") : t("workerEnv.runEnvironmentTerminalSurface.roomTerminalDisconnected")}</strong>
               <span>{connection.detail}</span>
             </div>
             {retryable ? (
               <button className="we-terminal-reconnect" onClick={() => setGeneration((value) => value + 1)} type="button">
                 <Glyph name="retry" size={12} />
-                Try again
+                {t("workerEnv.runEnvironmentTerminalSurface.tryAgain")}
               </button>
             ) : null}
           </div>
@@ -239,12 +244,13 @@ function TerminalSurfaceBar({ environment, surface }: {
   environment: WorkerEnvironmentProjection;
   surface: WorkerEnvironmentSurfaceProjection;
 }) {
+  const t = useTranslate();
   const workspace = dataText(surface.data, "workspace") || surface.root || environment.root || environment.label;
   return (
     <div className="we-terminal-tabs-bar">
       <div className="we-terminal-meta">
         <span title={workspace}>{workspace}</span>
-        <small>{surface.mode === "direct" ? surface.protocol : "Read only"}</small>
+        <small>{surface.mode === "direct" ? surface.protocol : t("workerEnv.runEnvironmentTerminalSurface.readOnly")}</small>
       </div>
     </div>
   );

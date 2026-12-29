@@ -15,6 +15,7 @@ import { secondaryPaneUsesTabStrip } from "./paneChromeOwnership";
 import { useWindowPaneControlsHost } from "./WindowPaneControls";
 import { useWorkspacePanePresentation } from "./WorkspacePaneManager";
 import { WorkspacePaneActionMenu, WorkspacePaneLauncher, type WorkspacePaneAddAction, type WorkspacePaneLauncherAddress } from "./WorkspacePaneLauncher";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export type WorkspacePaneTab = PaneTabPresentation & {
   launcher?: "workspace" | "browser";
@@ -74,7 +75,8 @@ export function WorkspaceSurfacePane({
   onTabSelect,
   children,
 }: Props) {
-  const windowControlsHost = useWindowPaneControlsHost();
+
+  const t = useTranslate();  const windowControlsHost = useWindowPaneControlsHost();
   const { compactOverlay, managerId } = useWorkspacePanePresentation();
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
@@ -133,7 +135,7 @@ export function WorkspaceSurfacePane({
     <div className="workspace-pane-tab-add no-drag">
       <PaneHeaderButton
         glyph="plus"
-        label="New tab"
+        label={t("shell.pane.newTab")}
         shortcut={newTabShortcut}
         buttonRef={addButtonRef}
         onClick={onNewTab}
@@ -146,13 +148,13 @@ export function WorkspaceSurfacePane({
       {!compactOverlay ? <PaneHeaderButton
         className="workspace-surface-focus"
         glyph={focused ? "restore" : "expand"}
-        label={focused ? "Restore split workspace" : "Focus this workspace"}
+        label={focused ? t("shell.pane.restoreSplit") : t("shell.pane.focusWorkspace")}
         onClick={() => onFocusedChange(!focused)}
       /> : null}
       <PaneHeaderButton
         className="workspace-surface-close"
         glyph={controlsInWindowHeader ? "splitPane" : "close"}
-        label="Close secondary pane"
+        label={t("shell.pane.closeSecondary")}
         selected={controlsInWindowHeader}
         onClick={onClose}
       />
@@ -164,7 +166,7 @@ export function WorkspaceSurfacePane({
       {showTabStrip ? <PaneTabStrip
         afterSticky={addControl}
         activeTabId={activeTabId}
-        ariaLabel="Secondary workspace tabs"
+        ariaLabel={t("shell.workspaceSurfacePane.secondaryWorkspaceTabs")}
         canNativeDrag={canNativeDrag}
         contextActions={contextActions}
         onCloseOtherTabs={onCloseOtherTabs}
@@ -198,7 +200,7 @@ export function WorkspaceSurfacePane({
             {paneControls}
           </div>
         ) : null}
-        {showLauncher ? <div aria-label={activeTabControlId ? undefined : "New tab"} aria-labelledby={activeTabControlId} className="workspace-pane-launcher-host" id={panelId} ref={launcherRef} role="tabpanel">
+        {showLauncher ? <div aria-label={activeTabControlId ? undefined : t("shell.pane.newTab")} aria-labelledby={activeTabControlId} className="workspace-pane-launcher-host" id={panelId} ref={launcherRef} role="tabpanel">
           <WorkspacePaneLauncher
             actions={addActions}
             address={launcherAddress}
@@ -219,7 +221,7 @@ export function WorkspaceSurfacePane({
 
         {controlsInWindowHeader && windowControlsHost ? createPortal(header, windowControlsHost) : null}
 
-        <OcDropdown anchorRef={addButtonRef} align="end" aria-label="New tab" onOpenChange={setAddMenuOpen} open={addMenuOpen && addActions.length > 0} style={{ width: 280 }}>
+        <OcDropdown anchorRef={addButtonRef} align="end" aria-label={t("shell.pane.newTab")} onOpenChange={setAddMenuOpen} open={addMenuOpen && addActions.length > 0} style={{ width: 280 }}>
           <WorkspacePaneActionMenu actions={addActions} onAction={selectAction} />
         </OcDropdown>
       </div>

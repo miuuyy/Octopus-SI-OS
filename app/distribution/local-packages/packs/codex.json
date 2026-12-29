@@ -110,6 +110,16 @@
       "package_id": "world_provider_realtime",
       "selection": "included",
       "reason": "Provides Home voice media with explicit control, transcript, delegation and result artifacts."
+    },
+    {
+      "package_id": "world_provider_deepseek",
+      "selection": "recommended",
+      "reason": "Adds DeepSeek models through a DeepSeek API key."
+    },
+    {
+      "package_id": "world_provider_zai",
+      "selection": "recommended",
+      "reason": "Adds GLM models through a Z.AI coding-plan key."
     }
   ],
   "extensions": [
@@ -371,5 +381,25 @@
         "selected_application_ids": []
       }
     ]
+  },
+  "localized": {
+    "zh-Hans": {
+      "name": "Codex 包",
+      "description": "Antigravity 与 Codex 两个提供方、实时语音、agent 工作上下文，以及浏览器、桌面、文件、终端与 git worktree 的本地环境。",
+      "components": {
+        "world_cron": {
+          "reason": "为普通运行提供时间与空闲触发器。"
+        },
+        "world_watch": {
+          "reason": "提供一个用 JSON 配置的只读传感器模板，用来观察 HTTP 端点和本地文件。"
+        },
+        "world_provider_deepseek": {
+          "reason": "通过 DeepSeek API Key 接入 DeepSeek 模型。"
+        },
+        "world_provider_zai": {
+          "reason": "通过 Z.AI 编码套餐 Key 接入 GLM 模型。"
+        }
+      }
+    }
   }
 }

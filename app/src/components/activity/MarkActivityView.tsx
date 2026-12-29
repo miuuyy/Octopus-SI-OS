@@ -9,12 +9,14 @@ import type { MarkActivityItem } from "./markActivity";
 import { activityHeadline, activityPresentation, activitySections, activitySummary, isActivityRequest, relativeActivityTime, type ActivityRowGroup } from "./markPresentation";
 import type { MarkActivity } from "./useMarkActivity";
 import "./markActivity.css";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function MarkActivityView({ activity, activeId, onSelect }: {
   activity: MarkActivity;
   activeId: string;
   onSelect: (item: MarkActivityItem, ids: readonly string[]) => void;
 }) {
+  const t = useTranslate();
   const [visibleCount, setVisibleCount] = useState(10);
   const now = useActivityClock();
   const items = activity.groups.flatMap((group) => group.items);
@@ -28,13 +30,13 @@ export function MarkActivityView({ activity, activeId, onSelect }: {
   const hasMore = sections.reduce((count, section) => count + section.rows.length, 0) > visibleCount;
   const options = <ActivityOptions activity={activity} />;
   return (
-    <div className="mark-activity px-row-x" aria-label="Inbox">
+    <div className="mark-activity px-row-x" aria-label={t("activity.markActivityView.ariaInbox")}>
       <div className="flex flex-col" role="list">
         {!visible.length ? (
-          <ActivitySection heading={<OctopusNavSection title={<div className="py-0.5">Inbox</div>} titleActions={options}>{null}</OctopusNavSection>}>
+          <ActivitySection heading={<OctopusNavSection title={<div className="py-0.5">{t("activity.markActivityView.inbox")}</div>} titleActions={options}>{null}</OctopusNavSection>}>
             {activity.error ? <div className="mark-activity-message" role="alert">{activity.error}</div> : null}
-            {!activity.loaded && !activity.error ? <div className="mark-activity-message" role="status">Loading Inbox…</div> : null}
-            {activity.loaded && !activity.error ? <div className="mark-activity-empty">You're all caught up</div> : null}
+            {!activity.loaded && !activity.error ? <div className="mark-activity-message" role="status">{t("activity.markActivityView.loadingInbox")}</div> : null}
+            {activity.loaded && !activity.error ? <div className="mark-activity-empty">{t("activity.markActivityView.caughtUp")}</div> : null}
           </ActivitySection>
         ) : visible.map((section, index) => (
           <Fragment key={section.key}>
@@ -77,6 +79,7 @@ function ActivitySection({ children, heading }: { children: ReactNode; heading: 
 }
 
 function ActivityRow({ active, now, row, unread, onSelect }: { active: boolean; now: number; row: ActivityRowGroup; unread: boolean; onSelect: () => void }) {
+  const t = useTranslate();
   const item = row.lead;
   const title = activityHeadline(item);
   const summary = activitySummary(item);
@@ -84,7 +87,7 @@ function ActivityRow({ active, now, row, unread, onSelect }: { active: boolean; 
   const count = row.items.length;
   return <div
     aria-current={active ? "page" : undefined}
-    aria-label={[title, count > 1 && `${count} times`, summary, unread && "Unread"].filter(Boolean).join(", ")}
+    aria-label={[title, count > 1 && t("activity.markActivityView.times", { count }), summary, unread && t("activity.markActivityView.unread")].filter(Boolean).join(", ")}
     className="mark-activity-row"
     data-active={active || undefined}
     data-activity-kind={item.kind}
@@ -115,6 +118,7 @@ function ActivityRow({ active, now, row, unread, onSelect }: { active: boolean; 
 }
 
 function ActivityOptions({ activity }: { activity: MarkActivity }) {
+  const t = useTranslate();
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const preferences = useClientPreferences();
@@ -127,13 +131,13 @@ function ActivityOptions({ activity }: { activity: MarkActivity }) {
     setClientPreferences({ markActivityMode: "custom", markActivityTypes: [...selected] });
   };
   return <div className="flex items-center gap-1">
-    <OcIconButton appearance="sidebar" glyph="clearRead" label="Clear Inbox" title={!activity.loaded || activity.error ? "Inbox read state is unavailable" : !activity.listedCount ? "No notifications to clear" : undefined} disabled={!activity.listedCount || !activity.loaded || Boolean(activity.error)} onClick={activity.clearNotifications} />
-    <OcIconButton appearance="sidebar" glyph="activityOptions" label="Inbox options" aria-expanded={open} aria-haspopup="menu" data-state={open ? "open" : "closed"} onClick={() => setOpen(!open)} buttonRef={anchor} />
-    <OcDropdown anchorRef={anchor} align="start" contentWidth="sidebar" modal open={open} onOpenChange={setOpen} aria-label="Inbox options">
-      <OcMenuSectionLabel>Show</OcMenuSectionLabel>
-      <OcMenuItem aria-checked={mode === "attention"} label="Messages and requests" role="menuitemradio" selected={mode === "attention"} onClick={() => setClientPreferences({ markActivityMode: "attention" })} />
-      <OcMenuItem aria-checked={mode === "all"} label="All activity" role="menuitemradio" selected={mode === "all"} onClick={() => setClientPreferences({ markActivityMode: "all" })} />
-      <OcMenuSectionLabel>Also show</OcMenuSectionLabel>
+    <OcIconButton appearance="sidebar" glyph="clearRead" label={t("activity.markActivityView.clearInbox")} title={!activity.loaded || activity.error ? t("activity.markActivityView.inboxReadUnavailable") : !activity.listedCount ? t("activity.markActivityView.noNotificationsToClear") : undefined} disabled={!activity.listedCount || !activity.loaded || Boolean(activity.error)} onClick={activity.clearNotifications} />
+    <OcIconButton appearance="sidebar" glyph="activityOptions" label={t("activity.markActivityView.inboxOptions")} aria-expanded={open} aria-haspopup="menu" data-state={open ? "open" : "closed"} onClick={() => setOpen(!open)} buttonRef={anchor} />
+    <OcDropdown anchorRef={anchor} align="start" contentWidth="sidebar" modal open={open} onOpenChange={setOpen} aria-label={t("activity.markActivityView.inboxOptions")}>
+      <OcMenuSectionLabel>{t("activity.markActivityView.show")}</OcMenuSectionLabel>
+      <OcMenuItem aria-checked={mode === "attention"} label={t("activity.markActivityView.messagesAndRequests")} role="menuitemradio" selected={mode === "attention"} onClick={() => setClientPreferences({ markActivityMode: "attention" })} />
+      <OcMenuItem aria-checked={mode === "all"} label={t("activity.markActivityView.allActivity")} role="menuitemradio" selected={mode === "all"} onClick={() => setClientPreferences({ markActivityMode: "all" })} />
+      <OcMenuSectionLabel>{t("activity.markActivityView.alsoShow")}</OcMenuSectionLabel>
       {activity.kinds.map((name) => <OcMenuItem aria-checked={mode === "all" || mode === "custom" && Boolean(types?.includes(name))} key={name} label={markKindLabel(name)} description={name} onClick={() => toggle(name)} role="menuitemcheckbox" selected={mode === "all" || mode === "custom" && Boolean(types?.includes(name))} />)}
     </OcDropdown>
   </div>;

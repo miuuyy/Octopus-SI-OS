@@ -11,7 +11,13 @@
     "description": "Web search and page extraction through a declared search provider.",
     "developer": "Octopus",
     "category": "worker_environment",
-    "icon": "search"
+    "icon": "search",
+    "localized": {
+      "zh-Hans": {
+        "name": "网页搜索",
+        "description": "通过声明的搜索提供方进行网页搜索和页面提取。"
+      }
+    }
   },
   "members": [
     {

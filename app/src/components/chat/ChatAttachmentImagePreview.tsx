@@ -4,6 +4,7 @@ import { containModalFocus, isolateModalLayer, isTopmostModal, restoreModalFocus
 import { appToast } from "../../toasts";
 import { safeArtifactFilename } from "../artifacts/artifactFileOperations";
 import { AttachmentIcon } from "./AttachmentIcon";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 type Point = { clientX: number; clientY: number };
 type Size = { width: number; height: number };
@@ -13,6 +14,7 @@ export function ChatAttachmentImagePreview({ blob, filename, src, onClose, onErr
   blob: Blob; filename: string; src: string; onClose: () => void; onError: () => void;
   onPreviousImage?: () => void; onNextImage?: () => void;
 }) {
+  const t = useTranslate();
   const dialogRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -149,7 +151,7 @@ export function ChatAttachmentImagePreview({ blob, filename, src, onClose, onErr
     }
   }
 
-  return createPortal(<div aria-label="Image preview" aria-modal="true" className="chat-attachment-lightbox" data-oc-dialog ref={dialogRef} role="dialog" tabIndex={-1}
+  return createPortal(<div aria-label={t("chat.imagePreview.imagePreview")} aria-modal="true" className="chat-attachment-lightbox" data-oc-dialog ref={dialogRef} role="dialog" tabIndex={-1}
     onKeyDown={(event) => {
       containModalFocus(event, dialogRef.current);
       if (event.defaultPrevented || !isTopmostModal(dialogRef.current)) return;
@@ -168,23 +170,23 @@ export function ChatAttachmentImagePreview({ blob, filename, src, onClose, onErr
     <div className={`chat-attachment-lightbox-content${onPreviousImage || onNextImage ? " has-gallery" : ""}`}
       onPointerDown={(event) => { if (event.currentTarget === event.target) onClose(); }}>
       <div className="chat-attachment-lightbox-toolbar">
-        <button aria-label="Download image" className="chat-attachment-lightbox-action" onClick={() => { void download(); }} type="button"><AttachmentIcon name="download" size={16} /></button>
-        <button aria-label="Close image preview" className="chat-attachment-lightbox-action" onClick={onClose} type="button"><AttachmentIcon name="close" size={18} /></button>
+        <button aria-label={t("chat.imagePreview.downloadImage")} className="chat-attachment-lightbox-action" onClick={() => { void download(); }} type="button"><AttachmentIcon name="download" size={16} /></button>
+        <button aria-label={t("chat.imagePreview.closeImagePreview")} className="chat-attachment-lightbox-action" onClick={onClose} type="button"><AttachmentIcon name="close" size={18} /></button>
       </div>
-      {onPreviousImage ? <button aria-label="Previous image" className="chat-attachment-lightbox-action is-previous" onClick={onPreviousImage} type="button"><AttachmentIcon name="previous" size={18} /></button> : null}
-      {onNextImage ? <button aria-label="Next image" className="chat-attachment-lightbox-action is-next" onClick={onNextImage} type="button"><AttachmentIcon name="previous" size={18} /></button> : null}
+      {onPreviousImage ? <button aria-label={t("chat.imagePreview.previousImage")} className="chat-attachment-lightbox-action is-previous" onClick={onPreviousImage} type="button"><AttachmentIcon name="previous" size={18} /></button> : null}
+      {onNextImage ? <button aria-label={t("chat.imagePreview.nextImage")} className="chat-attachment-lightbox-action is-next" onClick={onNextImage} type="button"><AttachmentIcon name="previous" size={18} /></button> : null}
       <div className="chat-attachment-lightbox-viewport" onPointerCancelCapture={pointerUp} onPointerDownCapture={pointerDown} onPointerMoveCapture={pointerMove} onPointerUpCapture={pointerUp} ref={viewportRef}
         onPointerDown={(event) => { if (event.currentTarget === event.target) onClose(); }}>
-        <h2 className="sr-only">Image preview</h2>
+        <h2 className="sr-only">{t("chat.imagePreview.imagePreview")}</h2>
         <img alt={filename} className={currentZoom && naturalSize ? "is-sized" : undefined} draggable={false} onError={onError} onLoad={measure}
           onPointerDown={(event) => event.stopPropagation()} ref={imageRef} referrerPolicy="no-referrer" src={src}
           style={currentZoom && naturalSize ? { width: naturalSize.width * currentZoom / 100, height: naturalSize.height * currentZoom / 100 } : undefined} />
       </div>
       <div className="chat-attachment-lightbox-bottom">
         <div className="chat-attachment-lightbox-zoom">
-          <button aria-label="Zoom out image" disabled={currentZoom == null || currentZoom <= minimum} onClick={() => step("out")} type="button"><AttachmentIcon name="minus" size={16} /></button>
+          <button aria-label={t("chat.imagePreview.zoomOutImage")} disabled={currentZoom == null || currentZoom <= minimum} onClick={() => step("out")} type="button"><AttachmentIcon name="minus" size={16} /></button>
           <span>{currentZoom == null ? "" : `${Math.round(currentZoom)}%`}</span>
-          <button aria-label="Zoom in image" disabled={currentZoom == null || currentZoom >= maximum} onClick={() => step("in")} type="button"><AttachmentIcon name="plus" size={16} /></button>
+          <button aria-label={t("chat.imagePreview.zoomInImage")} disabled={currentZoom == null || currentZoom >= maximum} onClick={() => step("in")} type="button"><AttachmentIcon name="plus" size={16} /></button>
         </div>
       </div>
     </div>

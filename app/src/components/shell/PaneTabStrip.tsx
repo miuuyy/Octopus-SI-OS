@@ -32,6 +32,7 @@ import { OcMenuItem, OcMenuSeparator, OcMenuSurface } from "../../design-system/
 import { useFloatingMenu } from "../../design-system/useFloatingMenu";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import "./paneTabs.css";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 const TAB_MIN_WIDTH = 90;
 const TAB_MAX_WIDTH = 240;
@@ -114,6 +115,7 @@ export function PaneTabStrip<Tab extends PaneTabPresentation>({
   stretch = false,
   tabs,
 }: Props<Tab>) {
+  const t = useTranslate();
   const [tabMenu, setTabMenu] = useState<PositionedMenu | null>(null);
   const [lockedTabWidth, setLockedTabWidth] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -287,7 +289,7 @@ export function PaneTabStrip<Tab extends PaneTabPresentation>({
 
       {tabMenu && menuTab ? createPortal(
         <OcMenuSurface
-          aria-label="Tab actions"
+          aria-label={t("shell.paneTabStrip.tabActions")}
           className="workspace-pane-tab-context-menu"
           data-settings-layer="true"
           role="menu"
@@ -309,7 +311,7 @@ export function PaneTabStrip<Tab extends PaneTabPresentation>({
           ))}
           {extraActions.length ? <OcMenuSeparator /> : null}
           <OcMenuItem
-            label="Close"
+            label={t("shell.paneTabStrip.close")}
             onClick={() => {
               setTabMenu(null);
               closeTab(menuTab.id, true);
@@ -319,7 +321,7 @@ export function PaneTabStrip<Tab extends PaneTabPresentation>({
           <OcMenuSeparator />
           <OcMenuItem
             disabled={!hasOtherTabs}
-            label="Close other tabs"
+            label={t("shell.paneTabStrip.closeOtherTabs")}
             onClick={() => {
               setTabMenu(null);
               onCloseOtherTabs(menuTab.id);
@@ -328,7 +330,7 @@ export function PaneTabStrip<Tab extends PaneTabPresentation>({
           />
           <OcMenuItem
             disabled={!hasTabsToRight}
-            label="Close tabs to the right"
+            label={t("shell.paneTabStrip.closeTabsRight")}
             onClick={() => {
               setTabMenu(null);
               onCloseTabsToRight(menuTab.id);
@@ -489,7 +491,8 @@ function PaneTabChrome({ active, buttonProps, closing = false, dragPreview = fal
   tab: PaneTabPresentation;
   tabRef?: (element: HTMLDivElement | null) => void;
 }) {
-  const titleRef = useRef<HTMLSpanElement>(null);
+
+  const t = useTranslate();  const titleRef = useRef<HTMLSpanElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
   const [titleOverflowing, setTitleOverflowing] = useState(false);
 
@@ -530,7 +533,7 @@ function PaneTabChrome({ active, buttonProps, closing = false, dragPreview = fal
       </span>
     </button>
     {!closing && !dragPreview ? <button
-      aria-label={`Close ${tab.title} tab`}
+      aria-label={t("shell.pane.closeTab", { title: tab.title })}
       className="pane-tab-close"
       data-pane-tab-close-button="true"
       onClick={(event) => { event.stopPropagation(); onClose?.(event.detail === 0 || chromeRef.current?.contains(document.activeElement)); }}

@@ -34,6 +34,9 @@ const { file, bytes } = image, hash = file.id;
 let response = bytes;
 const reads = [], errors = [], opens = [], saves = [], stagedReads = [];
 const registry = load("src/components/artifacts/rendererRegistry.ts", {});
+const statusModule = load("src/statusText.ts", { "./i18n/catalog": { formatMessage: (locale, key) => key } });
+const catalog = load("src/i18n/catalog.ts", {});
+const useTranslate = () => (key, params) => catalog.formatMessage("en", key, params);
 const presentation = load("src/components/chat/attachmentPresentation.ts", {
   "../artifacts/rendererRegistry": registry,
   "../../projectionClient": { readProjection: async (method, params) => { reads.push({ method, params }); return typeof response === "function" ? response(params) : response; } },
@@ -48,21 +51,26 @@ const readOperations = load("src/components/artifacts/artifactFileOperations.ts"
 });
 const icons = load("src/components/chat/AttachmentIcon.tsx", { "./attachmentIcons.json": JSON.parse(read("src/components/chat/attachmentIcons.json")) });
 const artifactPreview = load("src/components/artifacts/ArtifactPreview.tsx", {
+  "../../i18n/I18nProvider": { useTranslate },
   "./rendererRegistry": registry, "../IconGlyphs": { Glyph: () => null },
   "../chat/MessageContent": { MessageContent: ({ text }) => React.createElement("span", null, text) },
 });
 const filePreview = load("src/components/chat/ChatAttachmentFilePreview.tsx", {
+  "../../i18n/I18nProvider": { useTranslate },
   "../../design-system/components": {
     OcDialog: ({ children, ariaLabel }) => createPortal(React.createElement("div", { role: "dialog", "aria-modal": true, "aria-label": ariaLabel }, children), document.body),
     OcIconButton: ({ label, onClick }) => React.createElement("button", { "aria-label": label, onClick }, label),
   }, "../../toasts": toasts, "../artifacts/ArtifactPreview": artifactPreview, "../artifacts/artifactFileOperations": fileOperations,
 });
 const imagePreview = load("src/components/chat/ChatAttachmentImagePreview.tsx", {
+  "../../i18n/I18nProvider": { useTranslate },
   "../../design-system/modalFocus": load("src/design-system/modalFocus.ts", {}), "../../toasts": toasts,
   "../artifacts/artifactFileOperations": fileOperations, "./AttachmentIcon": icons,
 });
 let imageReads = 0, preview = presentation.readAttachmentImage;
 const { ChatAttachmentCard, ChatAttachmentStrip } = load("src/components/chat/ChatAttachmentCard.tsx", {
+  "../../i18n/I18nProvider": { useTranslate },
+  "../../statusText": statusModule,
   "./AttachmentIcon": icons, "./ChatAttachmentFilePreview": filePreview, "./ChatAttachmentImagePreview": imagePreview,
   "../../toasts": toasts, "../artifacts/artifactFileOperations": fileOperations,
   "./attachmentPresentation": { ...presentation, readAttachmentImage: (...args) => { imageReads++; return preview(...args); } },
@@ -189,12 +197,13 @@ window.octopusTransport = {
   const messageSource = ts.createSourceFile("messages.tsx", read("src/components/chat/ChatMessageList.tsx"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const functions = messageSource.statements.filter((node) => ts.isFunctionDeclaration(node) && ["UserMessage", "MessageAttachments"].includes(node.name?.text)).map((node) => node.getText(messageSource)).join("\n");
   const layout = load("src/components/chat/ChatMessageList.tsx", {
+    "i18n-stub": { useTranslate },
     "./ChatAttachmentCard": { ChatAttachmentStrip },
     "layout-surfaces": { SelectableMessageText: ({ children }) => children, CollapsibleMessageBody: ({ children }) => children,
       MessageContent: ({ text }) => React.createElement("span", null, text),
       MessageActions: ({ onEditUserMessage, editLabel }) => React.createElement("button", { onClick: onEditUserMessage, "aria-label": editLabel }, "Edit"),
       OcButton: ({ children, onClick, disabled }) => React.createElement("button", { onClick, disabled }, children) },
-  }, 'import { useEffect, useRef, useState } from "react"; import { ChatAttachmentStrip } from "./ChatAttachmentCard"; import { SelectableMessageText, CollapsibleMessageBody, MessageContent, MessageActions, OcButton } from "layout-surfaces";\n' + functions + '\nexport { UserMessage };');
+  }, 'import { useEffect, useRef, useState } from "react"; import { useTranslate } from "i18n-stub"; import { ChatAttachmentStrip } from "./ChatAttachmentCard"; import { SelectableMessageText, CollapsibleMessageBody, MessageContent, MessageActions, OcButton } from "layout-surfaces";\n' + functions + '\nexport { UserMessage };');
   const gallery = [image, fixture("second.png", "image/png", "def"), fixture("third.png", "image/png", "ghi")];
   const docs = Array.from({ length: 5 }, (_, index) => fixture("file" + index + ".txt", "text/plain", "text" + index));
   const objects = new Map([...gallery, ...docs].map((data) => [data.file.id, data.bytes])); response = (params) => objects.get(params.attachment_id);

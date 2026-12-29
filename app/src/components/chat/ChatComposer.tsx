@@ -34,6 +34,8 @@ import "./queue.css";
 import { RichComposerEditor, type RichComposerEditorHandle } from "./RichComposerEditor";
 import { ChatAttachmentStrip } from "./ChatAttachmentCard";
 import { useComposerSuggestion } from "./useComposerSuggestion";
+import { useTranslate } from "../../i18n/I18nProvider";
+import type { MessageKey } from "../../i18n/catalog";
 
 type Props = {
   accessProfile: OctopusClientAccessProfile;
@@ -179,7 +181,7 @@ export function ChatComposer({
   projectedFileSources,
   listenToGlobalCommands = true,
   onVoiceStart,
-  placeholder = "Message Octopus",
+  placeholder,
   isSubmitting = false,
   turnOpen = false,
   resumeAvailable = false,
@@ -188,6 +190,8 @@ export function ChatComposer({
   pausedQueueSubmissionCount = 0,
   onResolvePausedQueueSubmission,
 }: Props) {
+  const t = useTranslate();
+  const composerPlaceholder = placeholder ?? t("chat.composer.placeholder");
   const availableProjectedFileSources = projectedFileSources ?? EMPTY_PROJECTED_FILE_SOURCES;
   const clientPreferences = useClientPreferences();
   const reducedMotion = useShouldReduceMotion();
@@ -232,18 +236,18 @@ export function ChatComposer({
       .map((entry) => ({
         entry,
         score: scoreSuggestionQuery(slashNeedle, [
-          entry.title,
+          t(entry.titleKey),
           entry.slug,
           ...entry.aliases,
-          entry.description,
-          entry.command?.label,
-          entry.command?.detail,
+          t(entry.descriptionKey),
+          entry.command ? t(entry.command.labelKey) : "",
+          entry.command ? t(entry.command.detailKey) : "",
         ]),
       }))
       .filter((candidate) => candidate.score >= 0)
       .sort((a, b) => b.score - a.score || a.entry.index - b.entry.index)
       .map((candidate) => candidate.entry);
-  }, [slashMatch, slashMenuDismissed, slashNeedle]);
+  }, [slashMatch, slashMenuDismissed, slashNeedle, t]);
   const slashMenuOpen = Boolean(slashMatch && !slashMenuDismissed && !(slashEntries.length === 0 && /\s/.test(slashRawNeedle)));
 
   const atMatch = /(?:^|[\s\n])@([^\s]*)$/.exec(text);
@@ -276,7 +280,7 @@ export function ChatComposer({
   const pickFilesAndFolders = useCallback(async () => {
     const transport = window.octopusTransport;
     if (!transport?.selectClientAttachments) {
-      appToast.danger("Native file selection is unavailable in this client host.");
+      appToast.danger(t("chat.composer.nativeFileSelectionUnavailable"));
       return;
     }
     try {
@@ -286,13 +290,13 @@ export function ChatComposer({
     } catch (error) {
       appToast.danger(error instanceof Error ? error.message : String(error));
     }
-  }, []);
+  }, [t]);
 
   const contextMenuItems = useMemo(() => [
     {
       key: "files",
       icon: "paperclip" as const,
-      title: "Files and folders",
+      title: t("chat.composer.filesAndFolders"),
       description: undefined as string | undefined,
       hasSubmenu: false,
       onSelect: () => {
@@ -303,7 +307,7 @@ export function ChatComposer({
     ...availableProjectedFileSources.map((source) => ({
       key: projectedSourceKey(source),
       icon: "folder" as const,
-      title: "Projected file",
+      title: t("chat.composer.projectedFile"),
       description: source.label,
       hasSubmenu: true,
       onSelect: () => {
@@ -316,7 +320,7 @@ export function ChatComposer({
     ...(variant === "home" && accessProfile === "live" && window.octopusTransport?.clientBrowser ? [{
       key: "browser",
       icon: "browser" as const,
-      title: "Open browser",
+      title: t("command.focus_browser_address.label"),
       description: undefined,
       hasSubmenu: false,
       onSelect: () => { setContextMenuOpen(false); dispatchClientCommand("focus_browser_address", "surface"); },
@@ -324,12 +328,12 @@ export function ChatComposer({
     ...(variant === "home" && onManageApplications ? [{
       key: "applications",
       icon: "storefront" as const,
-      title: "Manage applications",
+      title: t("chat.composer.manageApplications"),
       description: undefined,
       hasSubmenu: false,
       onSelect: () => { setContextMenuOpen(false); onManageApplications(); },
     }] : []),
-  ], [accessProfile, availableProjectedFileSources, onManageApplications, pickFilesAndFolders, variant]);
+  ], [accessProfile, availableProjectedFileSources, onManageApplications, pickFilesAndFolders, t, variant]);
   const dictation = useLocalDictation({
     accessProfile,
     composerId: `${runtimeHome}\0${runId ?? ""}`,
@@ -373,16 +377,16 @@ export function ChatComposer({
   const resumeActionBlocked = resumeActionAvailable
     && Boolean(submitBlockReason)
     && submitBlockReason !== "Type a message or attach a file.";
-  const submitActionLabel = editingQueuedTurn ? "Save queued message" : stopAvailable
-    ? "Stop"
+  const submitActionLabel = editingQueuedTurn ? t("chat.composer.saveQueuedMessage") : stopAvailable
+    ? t("chat.composer.stop")
     : resumeActionAvailable
-      ? "Resume"
+      ? t("chat.composer.resume")
       : submissionMode === "steer"
-        ? "Steer current reply"
+        ? t("chat.composer.steerCurrentReply")
         : submissionMode === "queue"
-          ? "Queue follow-up"
-          : "Send";
-  const submitAccessibleName = editingQueuedTurn ? "Save queued message" : stopAvailable ? "Stop" : resumeActionAvailable ? "Resume" : "Send";
+          ? t("chat.composer.queueFollowUp")
+          : t("chat.composer.send");
+  const submitAccessibleName = editingQueuedTurn ? t("chat.composer.saveQueuedMessage") : stopAvailable ? t("chat.composer.stop") : resumeActionAvailable ? t("chat.composer.resume") : t("chat.composer.send");
   const submitTooltip = resumeActionBlocked
     ? submitBlockReason
     : !stopAvailable && !resumeActionAvailable && !canSubmit && submitBlockReason
@@ -418,7 +422,7 @@ export function ChatComposer({
     }
     if (id === "attach_projected_file") {
       if (availableProjectedFileSources.length === 0) {
-        appToast.warning("The active task has no declared readable Worker Environment filesystem.");
+        appToast.warning(t("chat.composer.noReadableWorkerFilesystem"));
         return;
       }
       if (availableProjectedFileSources.length > 1) {
@@ -437,7 +441,7 @@ export function ChatComposer({
       return;
     }
     void dictation.startDictation();
-  }), [availableProjectedFileSources, dictation.isDictating, dictation.isTranscribing, dictation.startDictation, dictation.stopDictation, listenToGlobalCommands, pickFilesAndFolders, turnOpen, editingQueuedTurn, canQueue, canSteer, isSubmitting, onQueue, onSteer]);
+  }), [availableProjectedFileSources, dictation.isDictating, dictation.isTranscribing, dictation.startDictation, dictation.stopDictation, listenToGlobalCommands, pickFilesAndFolders, t, turnOpen, editingQueuedTurn, canQueue, canSteer, isSubmitting, onQueue, onSteer]);
 
   useEffect(() => {
     setSlashMenuDismissed(false);
@@ -538,7 +542,7 @@ export function ChatComposer({
       ref={composerRef}
     >
       <input
-        aria-label="Attach files"
+        aria-label={t("chat.composer.attachFiles")}
         className="composer-file-input"
         multiple
         onChange={(event) => onFilesPicked(event.currentTarget.files)}
@@ -580,7 +584,7 @@ export function ChatComposer({
           ) : null}
           {atMultiSourceOpen ? (
             <ComposerSuggestionMenu
-              ariaLabel="Select projected file source"
+              ariaLabel={t("chat.composer.selectProjectedFileSource")}
               dataAttribute={{ "data-composer-at-menu": "true" }}
               fadeMaskVariant="bottom"
               ignoreOutsideRefs={[editorShellRef]}
@@ -588,13 +592,13 @@ export function ChatComposer({
               listRole="listbox"
               onDismiss={() => setAtMentionDismissed(true)}
             >
-              <ComposerSuggestionSectionLabel>Projected files</ComposerSuggestionSectionLabel>
+              <ComposerSuggestionSectionLabel>{t("chat.composer.projectedFiles")}</ComposerSuggestionSectionLabel>
               {atFilteredSources.length === 0 ? (
-                <ComposerSuggestionEmpty>No matching sources</ComposerSuggestionEmpty>
+                <ComposerSuggestionEmpty>{t("chat.composer.noMatchingSources")}</ComposerSuggestionEmpty>
               ) : (
                 atFilteredSources.map((source, index) => (
                   <ComposerSuggestionRow
-                    description="Projected file"
+                    description={t("chat.composer.projectedFile")}
                     hasSubmenu
                     highlighted={index === atSourceSelectedIndex}
                     icon={<Glyph name="folder" size={16} />}
@@ -620,7 +624,7 @@ export function ChatComposer({
           ) : null}
           {slashMenuOpen && !projectedFilePickerOpen ? (
             <ComposerSuggestionMenu
-              ariaLabel="Slash commands"
+              ariaLabel={t("chat.composer.slashCommands")}
               dataAttribute={{ "data-composer-slash-menu": "true" }}
               ignoreOutsideRefs={[editorShellRef]}
               listId={slashListId}
@@ -628,11 +632,11 @@ export function ChatComposer({
               onDismiss={() => setSlashMenuDismissed(true)}
             >
               {slashEntries.length === 0 ? (
-                <ComposerSuggestionEmpty>No commands</ComposerSuggestionEmpty>
+                <ComposerSuggestionEmpty>{t("chat.composer.noCommands")}</ComposerSuggestionEmpty>
               ) : (
                 slashEntries.map((entry, index) => (
                   <ComposerSuggestionRow
-                    description={entry.description}
+                    description={t(entry.descriptionKey)}
                     hasSubmenu={entry.hasSubmenu}
                     highlighted={index === slashSelectedIndex}
                     icon={<Glyph name={slashCommandGlyph(entry.id)} size={16} />}
@@ -645,7 +649,7 @@ export function ChatComposer({
                     onSelect={() => runSlashCommand(entry.id)}
                     query={slashNeedle}
                     scrollIntoViewOnHighlight={slashNavSource === "keyboard"}
-                    title={entry.title}
+                    title={t(entry.titleKey)}
                   />
                 ))
               )}
@@ -653,7 +657,7 @@ export function ChatComposer({
           ) : null}
           {contextMenuOpen && !projectedFilePickerOpen ? (
             <ComposerSuggestionMenu
-              ariaLabel="Add files and more"
+              ariaLabel={t("chat.composer.addFilesAndMore")}
               containerRef={contextMenuRef}
               dataAttribute={{ "data-composer-overlay-floating-ui": "true", "data-settings-layer": "true" }}
               ignoreOutsideRefs={[contextTriggerRef]}
@@ -687,7 +691,7 @@ export function ChatComposer({
               agentPresets={agentPresets ?? []}
               agentPresetId={agentPresetId ?? ""}
               accessMode={accessMode ?? DEFAULT_TASK_ACCESS_MODE}
-              fullAccessUnavailableReason={fullAccessUnavailableReason ?? "Task capabilities are not ready."}
+              fullAccessUnavailableReason={fullAccessUnavailableReason ?? t("chat.composer.taskCapabilitiesNotReady")}
               applicationIds={applicationIds ?? []}
               eventListeners={eventListeners ?? {}}
               partialTaskApplications={partialTaskApplications}
@@ -736,7 +740,7 @@ export function ChatComposer({
                     onFilesPicked={onFilesPicked}
                     onKeyDown={handleEditorKeyDown}
                     onTextChange={onTextChange}
-                    placeholder={placeholder}
+                    placeholder={composerPlaceholder}
                     suggestion={attachments.length || slashMenuOpen || atMentionOpen ? null : suggestion}
                     ref={editorRef}
                     spellCheck={clientPreferences.spellcheckEnabled}
@@ -746,19 +750,19 @@ export function ChatComposer({
 
                 {dictation.error && dictation.canRetryDictation ? (
                   <div className="composer-voice-recovery" role="status" aria-live="polite">
-                    <span>Dictation stopped</span>
-                    {dictation.canRetryDictation && !dictation.isTranscribing ? <OcButton onClick={dictation.retryDictation} size="sm">Retry</OcButton> : null}
-                    {dictation.lastRecordingId ? <OcButton onClick={() => dispatchClientCommand("open_settings", "surface", { sectionId: "voice-audio", dictationRecordingId: dictation.lastRecordingId! })} size="sm">View recording</OcButton> : null}
-                    <button aria-label="Dismiss" className="composer-round-button" onClick={dictation.abortDictation} type="button"><Glyph name="close" size={16} /></button>
+                    <span>{t("chat.composer.dictationStopped")}</span>
+                    {dictation.canRetryDictation && !dictation.isTranscribing ? <OcButton onClick={dictation.retryDictation} size="sm">{t("common.retry")}</OcButton> : null}
+                    {dictation.lastRecordingId ? <OcButton onClick={() => dispatchClientCommand("open_settings", "surface", { sectionId: "voice-audio", dictationRecordingId: dictation.lastRecordingId! })} size="sm">{t("chat.composer.viewRecording")}</OcButton> : null}
+                    <button aria-label={t("chat.composer.dismiss")} className="composer-round-button" onClick={dictation.abortDictation} type="button"><Glyph name="close" size={16} /></button>
                   </div>
                 ) : null}
                 <div className="composer-footer grid grid-cols-[minmax(0,auto)_auto_minmax(0,1fr)] items-center px-2 select-none">
                   <div className="flex min-w-0 items-center gap-2">
                     <div className="composer-context-anchor">
-                      <ShellTooltip label="Add files and more" shortcut="@" disabled={contextMenuOpen}>
+                      <ShellTooltip label={t("chat.composer.addFilesAndMore")} shortcut="@" disabled={contextMenuOpen}>
                         <button
                           aria-expanded={contextMenuOpen}
-                          aria-label="Add files and more"
+                          aria-label={t("chat.composer.addFilesAndMore")}
                           className="border-token-border no-drag cursor-interaction flex items-center justify-center gap-1 border whitespace-nowrap select-none focus:outline-none disabled:cursor-not-allowed disabled:opacity-40 rounded-full text-token-text-tertiary enabled:hover:bg-token-list-hover-background data-[state=open]:bg-token-list-hover-background border-transparent h-token-button-composer px-0 py-0 text-sm leading-[18px] aspect-square"
                           data-composer-navigation-target="add-context"
                           data-state={contextMenuOpen ? "open" : "closed"}
@@ -811,10 +815,10 @@ export function ChatComposer({
                           onStart={dictation.startDictation}
                           onStop={() => dictation.stopDictation()}
                         />
-                        {editingQueuedTurn ? <button className="composer-queue-action" type="button" onClick={onCancelQueuedEdit}>Cancel edit</button> : null}
+                        {editingQueuedTurn ? <button className="composer-queue-action" type="button" onClick={onCancelQueuedEdit}>{t("chat.composer.cancelEdit")}</button> : null}
                         {!voiceLayoutActive && turnOpen && hasSubmissionPayload && onInterrupt ? (
-                          <ShellTooltip label="Stop">
-                            <button aria-label="Stop" className="composer-round-button" disabled={interruptPending} onClick={onInterrupt} type="button">
+                          <ShellTooltip label={t("chat.composer.stop")}>
+                            <button aria-label={t("chat.composer.stop")} className="composer-round-button" disabled={interruptPending} onClick={onInterrupt} type="button">
                               <Glyph name="stop" size={16} />
                             </button>
                           </ShellTooltip>
@@ -827,8 +831,8 @@ export function ChatComposer({
                           const primaryBusy = dictationSendMode ? dictation.isSending : submitPending;
                           const primaryDisabled = dictationSendMode ? dictationSendDisabled : voiceMode ? voiceDisabled : submitDisabled;
                           const primaryButtonDisabled = dictationSendMode || voiceMode ? primaryDisabled : (submitDisabled && !queueMenuAvailable);
-                          const primaryAccessibleName = dictationSendMode ? "Send" : voiceMode ? "Open Voice" : submitAccessibleName;
-                          const primaryTooltip = dictationSendMode ? "Send" : voiceMode ? "Open Voice" : submitTooltip;
+                          const primaryAccessibleName = dictationSendMode ? t("chat.composer.send") : voiceMode ? t("chat.composer.openVoice") : submitAccessibleName;
+                          const primaryTooltip = dictationSendMode ? t("chat.composer.send") : voiceMode ? t("chat.composer.openVoice") : submitTooltip;
                           const primaryTooltipDisabled = dictationSendMode ? dictation.isSending : voiceMode ? false : sendMenuOpen;
                           const primaryMorphState: ComposerPrimaryActionState | null = dictationSendMode
                             ? "send"
@@ -897,9 +901,9 @@ export function ChatComposer({
     </div>
     {onQueue && turnOpen && !editingQueuedTurn ? (
       <OcDropdown anchorRef={sendButtonRef} align="end" open={sendMenuOpen} onOpenChange={setSendMenuOpen}>
-        <OcMenuItem role="menuitem" label="Send now" description="Steer the current reply" leadingIcon="sendNow" disabled={!canSteer || !onSteer || isSubmitting}
+        <OcMenuItem role="menuitem" label={t("chat.composer.sendNow")} description={t("chat.composer.steerTheCurrentReply")} leadingIcon="sendNow" disabled={!canSteer || !onSteer || isSubmitting}
           onClick={() => { setSendMenuOpen(false); onSteer?.(); }} />
-        <OcMenuItem role="menuitem" label="Queue message" description="Send after the current reply finishes" leadingIcon="steer" disabled={!canQueue}
+        <OcMenuItem role="menuitem" label={t("chat.composer.queueMessage")} description={t("chat.composer.sendAfterCurrentReply")} leadingIcon="steer" disabled={!canQueue}
           onClick={() => { setSendMenuOpen(false); onQueue(); }} />
       </OcDropdown>
     ) : null}
@@ -1001,6 +1005,7 @@ function PausedQueueSubmissionDialog({ count, onResolve }: {
   count: number;
   onResolve?: (resolution: "cancel" | "clear" | "send") => void;
 }) {
+  const t = useTranslate();
   const cancelRef = useRef<HTMLButtonElement>(null);
   return (
     <OcDialog
@@ -1013,14 +1018,14 @@ function PausedQueueSubmissionDialog({ count, onResolve }: {
     >
       <OcDialogHeader
         className="p-0"
-        description={`You are about to send a message. Do you want to clear the ${count === 1 ? "1 message" : `${count} messages`} previously queued?`}
-        title="Send message?"
+        description={t(count === 1 ? "chat.composer.clearQueued_one" : "chat.composer.clearQueued_other", { count })}
+        title={t("chat.composer.sendMessageTitle")}
         titleId="paused-queue-submit-title"
       />
       <OcDialogFooter className="mt-5 min-h-0 border-0 p-0">
-        <OcButton buttonRef={cancelRef} onClick={() => onResolve?.("cancel")} variant="ghost">Cancel</OcButton>
-        <OcButton onClick={() => onResolve?.("clear")} tone="danger" variant="secondary">Clear queue</OcButton>
-        <OcButton onClick={() => onResolve?.("send")} variant="primary">Send message</OcButton>
+        <OcButton buttonRef={cancelRef} onClick={() => onResolve?.("cancel")} variant="ghost">{t("common.cancel")}</OcButton>
+        <OcButton onClick={() => onResolve?.("clear")} tone="danger" variant="secondary">{t("chat.composer.clearQueue")}</OcButton>
+        <OcButton onClick={() => onResolve?.("send")} variant="primary">{t("chat.composer.sendMessage")}</OcButton>
       </OcDialogFooter>
     </OcDialog>
   );
@@ -1041,23 +1046,23 @@ function replaceComposerAtMention(current: string, path: string): string {
 const COMPOSER_SLASH_COMMANDS: ReadonlyArray<{
   id: ClientCommandId;
   slug: string;
-  title: string;
-  description: string;
+  titleKey: MessageKey;
+  descriptionKey: MessageKey;
   aliases: readonly string[];
   hasSubmenu?: boolean;
 }> = [
-  { id: "open_model_picker", slug: "model", title: "Model", description: "Choose provider, model, or effort", aliases: ["provider", "effort", "reasoning"], hasSubmenu: true },
-  { id: "attach_files", slug: "attach", title: "Attach files", description: "Add files and folders", aliases: ["upload", "folder", "add"] },
-  { id: "attach_projected_file", slug: "file", title: "Projected file", description: "Attach a file from Worker Environment", aliases: ["projected", "workspace", "at"], hasSubmenu: true },
-  { id: "start_dictation", slug: "dictate", title: "Dictate", description: "Speak your message", aliases: ["mic", "microphone", "speech"] },
-  { id: "open_terminal", slug: "terminal", title: "Terminal", description: "Open Worker Environment terminal", aliases: ["shell", "bash", "console"] },
-  { id: "focus_browser_address", slug: "browser", title: "Browser", description: "Search the web or enter an address", aliases: ["web"] },
-  { id: "open_browser", slug: "task-browser", title: "Task browser", description: "Show the page this task is using", aliases: ["preview"] },
-  { id: "open_changes", slug: "changes", title: "Changes", description: "View workspace changes", aliases: ["diff", "git"] },
-  { id: "review_changes", slug: "review", title: "Code review", description: "Review changes in this task", aliases: ["code review", "diff"] },
-  { id: "toggle_task_summary", slug: "summary", title: "Summary", description: "Toggle task summary panel", aliases: ["panel", "overview"] },
-  { id: "open_voice", slug: "voice", title: "Voice", description: "Start a voice conversation", aliases: ["call", "talk"] },
-  { id: "open_settings", slug: "settings", title: "Settings", description: "Open Octopus settings", aliases: ["preferences", "config"] },
+  { id: "open_model_picker", slug: "model", titleKey: "chat.composer.slashModel", descriptionKey: "chat.composer.slashModelDescription", aliases: ["provider", "effort", "reasoning"], hasSubmenu: true },
+  { id: "attach_files", slug: "attach", titleKey: "chat.composer.slashAttach", descriptionKey: "chat.composer.slashAttachDescription", aliases: ["upload", "folder", "add"] },
+  { id: "attach_projected_file", slug: "file", titleKey: "chat.composer.slashProjectedFile", descriptionKey: "chat.composer.slashProjectedFileDescription", aliases: ["projected", "workspace", "at"], hasSubmenu: true },
+  { id: "start_dictation", slug: "dictate", titleKey: "chat.composer.slashDictate", descriptionKey: "chat.composer.slashDictateDescription", aliases: ["mic", "microphone", "speech"] },
+  { id: "open_terminal", slug: "terminal", titleKey: "chat.composer.slashTerminal", descriptionKey: "chat.composer.slashTerminalDescription", aliases: ["shell", "bash", "console"] },
+  { id: "focus_browser_address", slug: "browser", titleKey: "chat.composer.slashBrowser", descriptionKey: "chat.composer.slashBrowserDescription", aliases: ["web"] },
+  { id: "open_browser", slug: "task-browser", titleKey: "chat.composer.slashTaskBrowser", descriptionKey: "chat.composer.slashTaskBrowserDescription", aliases: ["preview"] },
+  { id: "open_changes", slug: "changes", titleKey: "chat.composer.slashChanges", descriptionKey: "chat.composer.slashChangesDescription", aliases: ["diff", "git"] },
+  { id: "review_changes", slug: "review", titleKey: "chat.composer.slashReview", descriptionKey: "chat.composer.slashReviewDescription", aliases: ["code review", "diff"] },
+  { id: "toggle_task_summary", slug: "summary", titleKey: "chat.composer.slashSummary", descriptionKey: "chat.composer.slashSummaryDescription", aliases: ["panel", "overview"] },
+  { id: "open_voice", slug: "voice", titleKey: "chat.composer.slashVoice", descriptionKey: "chat.composer.slashVoiceDescription", aliases: ["call", "talk"] },
+  { id: "open_settings", slug: "settings", titleKey: "chat.composer.slashSettings", descriptionKey: "chat.composer.slashSettingsDescription", aliases: ["preferences", "config"] },
 ];
 
 function slashCommandGlyph(id: ClientCommandId) {
@@ -1091,6 +1096,7 @@ function DictationButton({ canRetry, isStarting, isDictating, isTranscribing, is
   onStart: () => Promise<void>;
   onStop: () => void;
 }) {
+  const t = useTranslate();
   const pendingPrepareRef = useRef<{ id: number; settle: (accepted: boolean) => void } | null>(null);
   const preparePromiseRef = useRef<Promise<void> | null>(null);
   const settlePrepared = useCallback((accepted: boolean) => {
@@ -1127,14 +1133,14 @@ function DictationButton({ canRetry, isStarting, isDictating, isTranscribing, is
 
   const stopBusy = isStarting || (isTranscribing && !isSending);
   const label = isTranscribing && !isSending
-    ? "Finishing dictation"
+    ? t("chat.composer.finishingDictation")
     : isStarting
-      ? "Starting dictation; click to cancel"
+      ? t("chat.composer.startingDictation")
       : isDictating || isSending
-        ? "Stop dictation"
+        ? t("chat.composer.stopDictation")
         : canRetry
-          ? "Retry dictation"
-          : "Dictate";
+          ? t("chat.composer.retryDictation")
+          : t("chat.composer.dictate");
   const shortcut = phase === "recording" || phase === "starting" ? "Esc" : undefined;
 
   return (

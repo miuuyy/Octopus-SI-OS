@@ -11,7 +11,13 @@
     "description": "An explicitly armed trigger template for email terms, a public GitHub star threshold, or default-branch commit age. Configure and arm an installed instance before binding a task.",
     "developer": "Octopus",
     "category": "connector",
-    "icon": "scheduled"
+    "icon": "scheduled",
+    "localized": {
+      "zh-Hans": {
+        "name": "一次性监视",
+        "description": "用于邮箱关键词、公开 GitHub 星标阈值或默认分支提交时间的一个需显式启用的触发器模板。在绑定任务前，先配置并启用已安装的实例。"
+      }
+    }
   },
   "members": [
     {

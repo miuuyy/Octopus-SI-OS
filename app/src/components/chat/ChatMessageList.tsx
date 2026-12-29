@@ -3,6 +3,7 @@ import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useId, useLayou
 import { flushSync } from "react-dom";
 import { motion } from "motion/react";
 import { useShouldReduceMotion } from "../../appearance";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import { copyText } from "../../runtimeFormat";
 import { Glyph } from "../IconGlyphs";
 import { CadencedShimmerText } from "../CadencedShimmerText";
@@ -20,7 +21,7 @@ import { ActivityDisclosure, TerminalErrorActivity, TurnActivity } from "./TurnA
 import { McpResourceSurface } from "./McpResourceSurface";
 import { ArtifactEndResources, artifactEndResourceFromMessage } from "../artifacts/ArtifactEndResources";
 import { OctopusLoadingState } from "../OctopusLoadingLogo";
-import { baseDynamicToolId, dynamicToolGlyph, dynamicToolOperationLabel, dynamicToolPresentation, dynamicToolReadLabel, dynamicToolSummary, webSearchActivityDetail, webSearchActivityLabel, type DynamicToolPresentation } from "./toolPresentation";
+import { baseDynamicToolId, dynamicToolGlyph, dynamicToolOperationLabel, dynamicToolPresentation, dynamicToolReadLabel, dynamicToolSummary, webSearchActivityDetail, type DynamicToolPresentation } from "./toolPresentation";
 import { conversationTraceAdmission, isFinalAssistantResponse } from "./conversationTrace";
 import { commandActivityModel, commandOutcomeLabel, commandResultBody } from "./commandActivityModel";
 import { readProjection } from "../../projectionClient";
@@ -193,6 +194,7 @@ export function ChatMessageList({
   blockingReason = "",
   onPinnedContextRevealed,
 }: Props) {
+  const t = useTranslate();
   const stableContinueInNewTask = useStableCallback(onContinueInNewTask);
   const stableEditUserMessage = useStableCallback(onEditUserMessage);
   const stableSteerUserMessage = useStableCallback(onSteerUserMessage);
@@ -556,7 +558,7 @@ export function ChatMessageList({
       && message.text
       && (activityPresentation === "ledger" || conversationSearchVisible(message, toolPresentations))
     ));
-    return [{ id: prompt.id, label: prompt.text || "(No content)", preview: response?.text || "" }];
+    return [{ id: prompt.id, label: prompt.text || t("chat.messageList.noContent"), preview: response?.text || "" }];
   });
 
   useLayoutEffect(() => {
@@ -639,7 +641,7 @@ export function ChatMessageList({
           >
             {footer ? <InteractiveHeroMark /> : <Glyph className="text-token-text-tertiary" name="chat" size={22} />}
             <h1 className="heading-xl font-normal whitespace-pre-wrap text-token-foreground">
-              {emptyLabel || "What should Octopus work on?"}
+              {emptyLabel || t("chat.messageList.emptyPrompt")}
             </h1>
           </div>
           {footer ? (
@@ -847,9 +849,9 @@ export function ChatMessageList({
                 turns={turns}
                 renderTurn={(turn, turnIndex) => (
                   <ChatRenderBoundary
-                    detail="The rest of the projected task is still available. Retry this local render or copy the details for diagnosis."
+                    detail={t("chat.messageList.turnBoundaryDetail")}
                     resetKey={turnRenderResetKey(turn)}
-                    title="This turn couldn't render"
+                    title={t("chat.messageList.turnBoundaryTitle")}
                   >
                     <MemoizedChatTurn
                       activityPresentation={activityPresentation}
@@ -881,7 +883,7 @@ export function ChatMessageList({
               {presentationMessageCount === 0 && emptyState === "loading-task" ? (
                 <OctopusLoadingState
                   className="flex min-h-28 flex-1 items-center justify-center"
-                  label="Loading task"
+                  label={t("chat.messageList.loadingTask")}
                 />
               ) : null}
               {presentationMessageCount === 0 && emptyState !== "loading-task" && emptyLabel ? (
@@ -914,7 +916,9 @@ export function ChatMessageList({
               <div className="relative h-0">
                 <button
                   aria-hidden={!showScrollToLatest}
-                  aria-label={unseenMessageCount ? `Scroll to bottom · ${unseenMessageCount} new ${unseenMessageCount === 1 ? "message" : "messages"}` : "Scroll to bottom"}
+                  aria-label={unseenMessageCount
+                    ? t(unseenMessageCount === 1 ? "chat.messageList.scrollToBottomUnseen_one" : "chat.messageList.scrollToBottomUnseen_other", { count: unseenMessageCount })
+                    : t("chat.messageList.scrollToBottom")}
                   className={`cursor-interaction absolute z-30 flex h-8 w-8 translate-x-1/2 items-center justify-center rounded-full border border-token-border-default bg-token-main-surface-primary bg-clip-padding text-token-text-secondary shadow-md transition-[width,opacity] duration-120 ease-out end-1/2 print:hidden bottom-[calc(100%+6*var(--spacing))] ${showScrollToLatest ? "opacity-100" : "pointer-events-none opacity-0"}`}
                   onClick={showScrollToLatest ? scrollToLatest : undefined}
                   tabIndex={showScrollToLatest ? undefined : -1}
@@ -1329,6 +1333,7 @@ function UserMessageNavigationRail({ activeId, items, onReveal }: {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
   const railRef = useRef<HTMLDivElement>(null);
+  const t = useTranslate();
   if (items.length < 4) return null;
   const activeIndex = Math.max(0, items.findIndex((item) => item.id === activeId));
   const previewIndex = hoveredIndex ?? activeIndex;
@@ -1344,7 +1349,7 @@ function UserMessageNavigationRail({ activeId, items, onReveal }: {
   }
 
   return (
-    <nav aria-label="User message navigation" className="thread-user-navigation absolute top-1/2 left-4 z-20 -translate-y-1/2">
+    <nav aria-label={t("chat.messageList.userNavigation")} className="thread-user-navigation absolute top-1/2 left-4 z-20 -translate-y-1/2">
       <div
         className="thread-user-navigation-list vertical-scroll-fade-mask hide-scrollbar flex max-h-[min(70vh,40rem)] flex-col overflow-y-auto overscroll-contain"
         data-floating-navigation-rail-list=""
@@ -1377,7 +1382,7 @@ function UserMessageNavigationRail({ activeId, items, onReveal }: {
           return (
             <button
               aria-current={item.id === activeId ? "true" : undefined}
-              aria-label={`Jump to user message ${index + 1}`}
+              aria-label={t("chat.messageList.jumpToUserMessage", { index: index + 1 })}
               className="thread-user-navigation-row group flex h-2.5 w-9 shrink-0 cursor-interaction items-center outline-none"
               data-scrub-target={hoveredIndex === index ? "" : undefined}
               data-user-navigation-index={index}
@@ -1793,6 +1798,7 @@ function UserMessage({ find, message, onEditUserMessage, onSteerUserMessage, ste
   const [editError, setEditError] = useState("");
   const [editExpired, setEditExpired] = useState(false);
   const editRequestRef = useRef(0);
+  const t = useTranslate();
   useEffect(() => {
     editRequestRef.current += 1;
     setEditIntent(null);
@@ -1810,9 +1816,9 @@ function UserMessage({ find, message, onEditUserMessage, onSteerUserMessage, ste
     ? message.eventData.steering_status
     : message.pending ? "pending" : "submitted";
   const steeringLabel = steeringStatus === "input_recorded"
-    ? "Message included in the current turn"
-    : steeringStatus === "acknowledged" ? "Message accepted; waiting to enter the current turn"
-    : steeringStatus === "failed" ? "Message delivery could not be confirmed" : "Message delivery pending";
+    ? t("chat.messageList.steeringInputRecorded")
+    : steeringStatus === "acknowledged" ? t("chat.messageList.steeringAcknowledged")
+    : steeringStatus === "failed" ? t("chat.messageList.steeringFailed") : t("chat.messageList.steeringPending");
   if (editIntent && !steering) {
     const unavailable = editIntent === "steer" && (editExpired || !steerable);
     const submitEdit = async () => {
@@ -1827,9 +1833,9 @@ function UserMessage({ find, message, onEditUserMessage, onSteerUserMessage, ste
           : onEditUserMessage(message, value));
         if (request !== editRequestRef.current) return;
         if (accepted) setEditIntent(null);
-        else setEditError("This edit was not confirmed. Your text has been kept.");
+        else setEditError(t("chat.messageList.editNotConfirmed"));
       } catch {
-        if (request === editRequestRef.current) setEditError("This edit was not confirmed. Your text has been kept.");
+        if (request === editRequestRef.current) setEditError(t("chat.messageList.editNotConfirmed"));
       } finally {
         if (request === editRequestRef.current) setEditPending(false);
       }
@@ -1838,7 +1844,7 @@ function UserMessage({ find, message, onEditUserMessage, onSteerUserMessage, ste
       <div className="group flex w-full flex-col items-end justify-end gap-1">
         <div className="chat-user-message-editor">
           <textarea
-            aria-label="Edit operator message"
+            aria-label={t("chat.messageList.editOperatorMessage")}
             autoFocus
             readOnly={editPending}
             onChange={(event) => setEditText(event.target.value)}
@@ -1858,15 +1864,15 @@ function UserMessage({ find, message, onEditUserMessage, onSteerUserMessage, ste
             value={editText}
           />
           {unavailable || editError ? <div className="chat-user-message-editor-note" role="alert">
-            {unavailable ? "This reply is no longer accepting edits. Your text has been kept." : editError}
+            {unavailable ? t("chat.messageList.editUnavailable") : editError}
           </div> : null}
           <div className="chat-user-message-editor-actions">
             <OcButton disabled={editPending} onClick={() => {
               setEditIntent(null);
               setEditText(message.text);
-            }} size="xs" variant="ghost">Cancel</OcButton>
+            }} size="xs" variant="ghost">{t("common.cancel")}</OcButton>
             <OcButton disabled={!editText.trim() || editPending || unavailable} onClick={() => void submitEdit()} size="xs" variant="primary">
-              {editPending ? "Sending…" : editIntent === "steer" ? "Send to current reply" : "Save and send"}
+              {editPending ? t("chat.messageList.sending") : editIntent === "steer" ? t("chat.messageList.sendToCurrentReply") : t("chat.messageList.saveAndSend")}
             </OcButton>
           </div>
         </div>
@@ -1906,7 +1912,7 @@ function UserMessage({ find, message, onEditUserMessage, onSteerUserMessage, ste
       ) : null}
       <MessageActions
         message={message}
-        editLabel={steerable ? "Edit current reply" : "Edit message"}
+        editLabel={steerable ? t("chat.messageList.editCurrentReply") : t("chat.messageList.editMessage")}
         onEditUserMessage={editable || steerable ? () => {
           setEditIntent(steerable ? "steer" : "edit");
           setEditText(message.text);
@@ -1970,6 +1976,7 @@ function SelectableMessageText({ children, message, onPinMessageExcerpt, taskAct
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ text: string; start: number; end: number; x: number; y: number } | null>(null);
+  const t = useTranslate();
 
   useEffect(() => {
     if (!menu) return;
@@ -2024,7 +2031,7 @@ function SelectableMessageText({ children, message, onPinMessageExcerpt, taskAct
 
   const items: Array<{ label: string; glyph: "copy" | "pinOutline"; onClick: () => void }> = [
     {
-      label: "Copy",
+      label: t("chat.messageList.copy"),
       glyph: "copy",
       onClick: () => {
         void copyText(menu?.text ?? "");
@@ -2036,7 +2043,7 @@ function SelectableMessageText({ children, message, onPinMessageExcerpt, taskAct
   if (taskActionsEnabled && message.artifactId && menu) {
     const selection = menu;
     items.push({
-      label: "Pin selection",
+      label: t("chat.messageList.pinSelection"),
       glyph: "pinOutline",
       onClick: () => {
         window.getSelection()?.removeAllRanges();
@@ -2098,6 +2105,7 @@ function AssistantEventContent({ find, message, onOpenAssistantReview, onOpenAss
 }) {
   const kind = message.eventKind ?? "message";
   const data = message.eventData ?? {};
+  const t = useTranslate();
   if (data._movement_evidence === true) {
     return <MovementEvidence message={message} />;
   }
@@ -2105,7 +2113,7 @@ function AssistantEventContent({ find, message, onOpenAssistantReview, onOpenAss
     return <AssistantResponseContent find={find} message={message} onOpenAssistantReview={onOpenAssistantReview} onOpenAssistantVisualization={onOpenAssistantVisualization} onOpenFile={onOpenFile} resolveAssistantVisualization={resolveAssistantVisualization} streaming={streaming} />;
   }
   if (kind === "error") {
-    return message.text ? <MessageContent find={find} onOpenFile={onOpenFile} text={message.text} variant="assistant" /> : null;
+    return message.text ? <MessageContent find={find} onOpenFile={onOpenFile} text={message.text} variant="error" /> : null;
   }
   if (kind === "message_delta") {
     return <AssistantResponseContent find={find} message={message} onOpenAssistantReview={onOpenAssistantReview} onOpenAssistantVisualization={onOpenAssistantVisualization} onOpenFile={onOpenFile} resolveAssistantVisualization={resolveAssistantVisualization} streaming={streaming} streamingChrome />;
@@ -2142,7 +2150,7 @@ function AssistantEventContent({ find, message, onOpenAssistantReview, onOpenAss
     ) : null;
   }
   if (kind === "plan" || kind === "plan_delta") {
-    return <ChatEventCard eyebrow={kind === "plan_delta" ? "Updating plan" : "Plan"} text={message.text} />;
+    return <ChatEventCard eyebrow={kind === "plan_delta" ? t("chat.messageList.updatingPlan") : t("chat.messageList.plan")} text={message.text} />;
   }
   if (kind === "tool") {
     return <ExecActivity message={message} onOpenFile={onOpenFile} />;
@@ -2153,7 +2161,7 @@ function AssistantEventContent({ find, message, onOpenAssistantReview, onOpenAss
     return <WebSearchActivity active={active} detail={query} />;
   }
   if (kind === "tool_output_delta" || kind === "terminal_interaction") {
-    const label = kind === "terminal_interaction" ? "Terminal input" : "Command output";
+    const label = kind === "terminal_interaction" ? t("chat.messageList.terminalInput") : t("chat.messageList.commandOutput");
     return <ActivityCodeBlock label={label} text={message.text} />;
   }
   if (kind === "file_change" || kind === "file_change_delta" || kind === "diff") {
@@ -2163,7 +2171,7 @@ function AssistantEventContent({ find, message, onOpenAssistantReview, onOpenAss
     return <McpResourceSurface message={message} />;
   }
   if (kind === "dynamic_tool") {
-    const presentation = dynamicToolPresentation(message, toolPresentations);
+    const presentation = dynamicToolPresentation(message, toolPresentations, t);
     if (presentation.family === "web") {
       const active = activityLifecycle(message, eventString(data.status) || eventString(data.lifecycle)) === "active";
       return <WebSearchActivity active={active} detail={presentation.query} />;
@@ -2210,32 +2218,32 @@ function AssistantEventContent({ find, message, onOpenAssistantReview, onOpenAss
     if (presentation.family === "files") {
       return (
         <div className="flex w-full min-w-0 flex-col items-stretch">
-          <FileActivity message={dynamicToolFileMessage(message, presentation)} onOpenFile={(path) => onOpenFile(path, presentation.exactToolId)} />
+          <FileActivity message={dynamicToolFileMessage(message, presentation, t)} onOpenFile={(path) => onOpenFile(path, presentation.exactToolId)} />
           {activityLifecycle(message, eventString(data.status)) === "error"
-            ? <ActivityCodeBlock label="Error" text={dynamicToolResult(data)} />
+            ? <ActivityCodeBlock label={t("chat.messageList.error")} text={dynamicToolResult(data)} />
             : null}
         </div>
       );
     }
     const lifecycle = activityLifecycle(message, eventString(data.status));
-    const label = dynamicToolSummary(presentation);
+    const label = dynamicToolSummary(presentation, t);
     return (
       <StructuredActivity
         glyph={dynamicToolGlyph(presentation)}
-        label={label || "Tool"}
+        label={label || t("chat.messageList.tool")}
         status={lifecycle === "active" ? "running" : lifecycle}
         danger={lifecycle === "error"}
         relatedRuns={message.relatedRuns}
         details={presentation.operation ? [
           ...presentation.operation.details,
-          ["Details", eventRecord(data._payload_projection).truncated === true
-            && eventRecord(data._payload_projection).resolved !== true ? "Partial artifact preview" : ""],
+          [t("chat.messageList.details"), eventRecord(data._payload_projection).truncated === true
+            && eventRecord(data._payload_projection).resolved !== true ? t("chat.messageList.partialArtifactPreview") : ""],
         ] : [
-          ["Operation", [eventString(data.namespace), presentation.exactToolId].filter(Boolean).join(".")],
-          ["Details", eventRecord(data._payload_projection).truncated === true
-            && eventRecord(data._payload_projection).resolved !== true ? "Partial artifact preview" : ""],
-          ["Arguments", eventJson(data.arguments)],
-          [lifecycle === "error" ? "Error" : "Result", dynamicToolResult(data)],
+          [t("chat.messageList.operation"), [eventString(data.namespace), presentation.exactToolId].filter(Boolean).join(".")],
+          [t("chat.messageList.details"), eventRecord(data._payload_projection).truncated === true
+            && eventRecord(data._payload_projection).resolved !== true ? t("chat.messageList.partialArtifactPreview") : ""],
+          [t("chat.messageList.arguments"), eventJson(data.arguments)],
+          [lifecycle === "error" ? t("chat.messageList.error") : t("chat.messageList.result"), dynamicToolResult(data)],
         ]}
       />
     );
@@ -2246,29 +2254,29 @@ function AssistantEventContent({ find, message, onOpenAssistantReview, onOpenAss
   if (kind === "image_view" || kind === "image_generation") {
     const path = eventString(data.path);
     const revisedPrompt = eventString(data.revisedPrompt) || eventString(data.revised_prompt);
-    return <StructuredActivity glyph="image" label={kind === "image_generation" ? "Image generation" : "Viewed image"} status={eventString(data.status)} details={[["Path", path], ["Prompt", revisedPrompt], ["Result", eventJson(data.result)]]} />;
+    return <StructuredActivity glyph="image" label={kind === "image_generation" ? t("chat.messageList.imageGeneration") : t("chat.messageList.viewedImage")} status={eventString(data.status)} details={[[t("chat.messageList.path"), path], [t("chat.messageList.prompt"), revisedPrompt], [t("chat.messageList.result"), eventJson(data.result)]]} />;
   }
   if (kind === "sleep") {
     const duration = eventNumber(data.durationMs ?? data.duration_ms);
-    return <StructuredActivity glyph="scheduled" label="Waiting" status={duration ? formatLatency(duration) : ""} details={[]} />;
+    return <StructuredActivity glyph="scheduled" label={t("chat.messageList.waiting")} status={duration ? formatLatency(duration) : ""} details={[]} />;
   }
   if (kind === "review_entered" || kind === "review_exited" || kind === "auto_review_started" || kind === "auto_review_completed") {
     const label = kind === "review_entered"
-      ? "Entered review mode"
+      ? t("chat.messageList.enteredReviewMode")
       : kind === "review_exited"
-        ? "Exited review mode"
+        ? t("chat.messageList.exitedReviewMode")
         : kind === "auto_review_started"
-          ? "Reviewing changes"
-          : "Reviewed changes";
-    return <StructuredActivity glyph="changes" label={label} status={eventString(data.status)} details={[["Review", message.text || eventString(data.review)], ["Decision", eventJson(data.decision)]]} />;
+          ? t("chat.messageList.reviewingChanges")
+          : t("chat.messageList.reviewedChanges");
+    return <StructuredActivity glyph="changes" label={label} status={eventString(data.status)} details={[[t("chat.messageList.review"), message.text || eventString(data.review)], [t("chat.messageList.decision"), eventJson(data.decision)]]} />;
   }
   if (kind === "compaction") {
     const compactionMode = [eventString(data.mode), eventString(data.source), eventString(data.trigger)].join(" ").toLocaleLowerCase();
     const automatic = data.automatic === true || !compactionMode.includes("manual");
     const active = data.completed === false || activityLifecycle(message, eventString(data.status)) === "active";
     const label = active
-      ? automatic ? "Context automatically compacting" : "Compacting context"
-      : automatic ? "Context automatically compacted" : "Context compacted";
+      ? automatic ? t("chat.messageList.contextAutoCompacting") : t("chat.messageList.compactingContext")
+      : automatic ? t("chat.messageList.contextAutoCompacted") : t("chat.messageList.contextCompacted");
     return (
       <div className="octopus-inline-activity min-w-0">
         <Glyph aria-hidden="true" className="icon-xs shrink-0" name="compact" />
@@ -2279,11 +2287,11 @@ function AssistantEventContent({ find, message, onOpenAssistantReview, onOpenAss
   if (kind === "model_rerouted" || kind === "model_verification") {
     const from = eventString(data.fromModel) || eventString(data.from_model);
     const to = eventString(data.toModel) || eventString(data.to_model);
-    return <ConversationNotice glyph="pulse" title={kind === "model_rerouted" ? "Model rerouted" : "Model route verified"} detail={[from, to].filter(Boolean).join(" → ") || message.text} />;
+    return <ConversationNotice glyph="pulse" title={kind === "model_rerouted" ? t("chat.messageList.modelRerouted") : t("chat.messageList.modelRouteVerified")} detail={[from, to].filter(Boolean).join(" → ") || message.text} />;
   }
   if (kind === "auth_recovery_started" || kind === "auth_recovery_completed") {
     const completed = kind === "auth_recovery_completed";
-    return <ConversationNotice glyph={completed ? "check" : "pulse"} title={message.text || (completed ? "Authentication recovered" : "Recovering authentication")} detail={eventString(data.provider)} />;
+    return <ConversationNotice glyph={completed ? "check" : "pulse"} title={message.text || (completed ? t("chat.messageList.authRecovered") : t("chat.messageList.recoveringAuth"))} detail={eventString(data.provider)} />;
   }
   if (kind === "warning") {
     if (eventString(data.source) === "model_safety_buffering") {
@@ -2291,38 +2299,38 @@ function AssistantEventContent({ find, message, onOpenAssistantReview, onOpenAss
       return (
         <ConversationNotice
           glyph="pulse"
-          title={eventString(data.message) || message.text || (visible ? "The model is taking extra time to review this request before responding." : "The model's additional review period has ended.")}
-          detail={visible ? "No action is required. Octopus will keep waiting for the response." : ""}
+          title={eventString(data.message) || message.text || (visible ? t("chat.messageList.modelReviewBuffering") : t("chat.messageList.modelReviewEnded"))}
+          detail={visible ? t("chat.messageList.modelReviewNoAction") : ""}
         />
       );
     }
-    return <ConversationNotice danger glyph="warning" title={eventString(data.message) || message.text || "Warning"} detail={eventString(data.detail)} />;
+    return <ConversationNotice danger glyph="warning" title={eventString(data.message) || message.text || t("chat.messageList.warning")} detail={eventString(data.detail)} />;
   }
   if (kind === "rate_limits") {
-    return <StructuredActivity glyph="pulse" label="Rate limits updated" status="" details={rateLimitDetails(data)} />;
+    return <StructuredActivity glyph="pulse" label={t("chat.messageList.rateLimitsUpdated")} status="" details={rateLimitDetails(data)} />;
   }
   if (kind === "turn_started" || kind === "turn_completed" || kind === "item_started") {
     return <LifecycleEvidence kind={kind} message={message} />;
   }
   if (kind === "operator_request_resolved") {
-    return <ConversationNotice glyph="check" title="Operator request resolved" detail={message.text} />;
+    return <ConversationNotice glyph="check" title={t("chat.messageList.operatorRequestResolved")} detail={message.text} />;
   }
   if (kind === "usage") {
-    return <StructuredActivity glyph="pulse" label="Usage recorded" status="complete" details={usageDetails(data)} />;
+    return <StructuredActivity glyph="pulse" label={t("chat.messageList.usageRecorded")} status="complete" details={usageDetails(data)} />;
   }
   if (kind === "hook" || kind === "hook_prompt") {
     const outputs = Array.isArray(data.outputs)
       ? data.outputs.map((entry) => eventString(eventRecord(entry).text)).filter(Boolean).join("\n")
       : "";
-    return <ChatEventCard eyebrow={`${eventString(data.event) || (kind === "hook_prompt" ? "Hook prompt" : "Hook")} · ${eventString(data.status) || "updated"}`} text={outputs || eventString(data.status_message) || message.text} />;
+    return <ChatEventCard eyebrow={`${eventString(data.event) || (kind === "hook_prompt" ? t("chat.messageList.hookPrompt") : t("chat.messageList.hook"))} · ${eventString(data.status) || t("chat.messageList.updated")}`} text={outputs || eventString(data.status_message) || message.text} />;
   }
   if (kind === "goal") {
-    return <ChatEventCard eyebrow={`Goal · ${eventString(data.status) || "updated"}`} text={message.text} />;
+    return <ChatEventCard eyebrow={`${t("chat.messageList.goal")} · ${eventString(data.status) || t("chat.messageList.updated")}`} text={message.text} />;
   }
   if (kind === "approval" || kind === "elicitation" || kind === "user_input") {
     return <OperatorRequestSurface message={message} onRespond={onOperatorRequestResponse} />;
   }
-  return <ChatEventCard eyebrow={message.label || "Event"} text={message.text} />;
+  return <ChatEventCard eyebrow={message.label || t("chat.messageList.event")} text={message.text} />;
 }
 
 function AssistantResponseContent({ find, message, onOpenAssistantReview, onOpenAssistantVisualization, onOpenFile, resolveAssistantVisualization, streaming, streamingChrome = false }: {
@@ -2445,13 +2453,15 @@ function traceReadArtifactReference(message: ChatRenderMessage, presentation: Dy
 }
 
 function WebSearchActivity({ active, detail }: { active: boolean; detail: string }) {
-  const label = webSearchActivityLabel(detail, active);
+  const t = useTranslate();
+  const label = active
+    ? detail ? t("chat.messageList.searchWebFor", { detail }) : t("chat.messageList.searchWeb")
+    : detail ? t("chat.messageList.searchedWebFor", { detail }) : t("chat.messageList.searchedWeb");
   return (
     <div className="octopus-inline-activity min-w-0">
       <Glyph className="icon-xs shrink-0" name="search" />
       <CadencedShimmerText active={active} className="min-w-0 truncate" highlight={label}>
-        <span className="octopus-activity-action">{active ? "Searching the web" : "Searched the web"}</span>
-        {detail ? <>{" "}<span className="octopus-activity-detail">for {detail}</span></> : null}
+        <span className="octopus-activity-action">{label}</span>
       </CadencedShimmerText>
     </div>
   );
@@ -2459,6 +2469,7 @@ function WebSearchActivity({ active, detail }: { active: boolean; detail: string
 
 function ExecActivity({ message, onOpenFile }: { message: ChatRenderMessage; onOpenFile: Props["onOpenFile"] }) {
   const data = message.eventData ?? {};
+  const t = useTranslate();
   const model = commandActivityModel(message);
   const parsed = eventRecord(data.parsed_cmd ?? data.parsedCmd);
   const parsedType = eventString(parsed.type).toLocaleLowerCase();
@@ -2470,19 +2481,23 @@ function ExecActivity({ message, onOpenFile }: { message: ChatRenderMessage; onO
   if (parsedType === "read" || parsedType === "search" || parsedType === "list_files") {
     const displayTarget = parsedType === "read" ? activityPathLabel(target) : target;
     const action = parsedType === "read"
-      ? active ? "Reading" : "Read"
+      ? active ? t("chat.messageList.reading") : t("chat.messageList.read")
       : parsedType === "search"
-        ? active ? "Searching" : "Searched"
-        : active ? "Listing" : "Listed";
+        ? active ? t("chat.messageList.searching") : t("chat.messageList.searched")
+        : active ? t("chat.messageList.listing") : t("chat.messageList.listed");
     const label = parsedType === "read"
       ? [action, displayTarget || command].filter(Boolean).join(" ")
       : parsedType === "search"
         ? query
-          ? `${action} for ${query}${target ? ` in ${target}` : ""}`
+          ? target
+            ? t("chat.messageList.searchForQueryIn", { action, query, target })
+            : t("chat.messageList.searchForQuery", { action, query })
           : active && target
-            ? `${action} files in ${activityPathLabel(target)} folder`
-            : `${action} for files`
-        : `${action} files${target ? ` in ${target}` : ""}`;
+            ? t("chat.messageList.searchFilesInFolder", { action, folder: activityPathLabel(target) })
+            : t("chat.messageList.searchForFiles", { action })
+        : target
+          ? t("chat.messageList.listFilesIn", { action, target })
+          : t("chat.messageList.listFiles", { action });
     const detail = label.slice(action.length).trim();
     const copy = parsedType === "read" && target ? (
       <CadencedShimmerText active={active} highlight={label}>
@@ -2531,6 +2546,7 @@ function CommandActivity({ command, isCode = false, message }: {
   const summaryId = useId();
   const reducedMotion = useShouldReduceMotion();
   const data = message.eventData ?? {};
+  const t = useTranslate();
   const model = commandActivityModel(message);
   const observedRunning = model.yielded && Boolean(model.processId);
   const lifecycle = model.phase === "running" ? observedRunning ? "background" : "active" : model.phase === "interrupted" ? "stopped"
@@ -2561,10 +2577,20 @@ function CommandActivity({ command, isCode = false, message }: {
     : completedDurationMs;
   const elapsed = elapsedMs >= 1_000 ? formatActivityElapsed(elapsedMs) : "";
   const summaryCommand = expanded ? "" : command;
-  const operation = isCode ? "code" : "command";
-  const summary = observedRunning ? `${isCode ? "Code" : "Command"} running at last check` : model.phase === "running"
-    ? `${model.yielded ? `${isCode ? "Code" : "Command"} still running` : `Running ${operation}`}${elapsed ? ` for ${elapsed}` : ""}`
-    : `${model.phase === "interrupted" ? "Stopped" : model.phase === "timed_out" ? "Timed out" : model.phase === "failed" ? "Failed" : model.phase === "unknown" ? "Outcome unknown for" : "Ran"}${summaryCommand ? ` ${summaryCommand}` : ` ${operation}`}${elapsed ? ` for ${elapsed}` : ""}`;
+  const operation = isCode ? t("chat.messageList.operationCode") : t("chat.messageList.operationCommand");
+  const summaryTarget = summaryCommand || operation;
+  const elapsedSuffix = elapsed ? t("chat.messageList.execElapsed", { elapsed }) : "";
+  const summary = observedRunning
+    ? t(isCode ? "chat.messageList.execCodeAtLastCheck" : "chat.messageList.execCommandAtLastCheck")
+    : model.phase === "running"
+      ? model.yielded
+        ? `${t(isCode ? "chat.messageList.execCodeStillRunning" : "chat.messageList.execCommandStillRunning")}${elapsedSuffix}`
+        : `${t(isCode ? "chat.messageList.execRunningCode" : "chat.messageList.execRunningCommand")}${elapsedSuffix}`
+      : `${model.phase === "interrupted" ? t("chat.messageList.execStopped", { target: summaryTarget })
+        : model.phase === "timed_out" ? t("chat.messageList.execTimedOut", { target: summaryTarget })
+        : model.phase === "failed" ? t("chat.messageList.execFailed", { target: summaryTarget })
+        : model.phase === "unknown" ? t("chat.messageList.execOutcomeUnknown", { target: summaryTarget })
+        : t("chat.messageList.execRan", { target: summaryTarget })}${elapsedSuffix}`;
   const success = model.phase === "exited" && model.exitCode === 0;
   const shellCommand = command;
   const outputSections = model.sections.map((section) => ({ ...section, text: normalizeTerminalControl(section.text) }));
@@ -2600,7 +2626,7 @@ function CommandActivity({ command, isCode = false, message }: {
       >
         <div className="octopus-exec-activity-body-inner" ref={bodyRef}>
           <div className="octopus-exec-shell">
-            <div className="octopus-exec-shell-label">{isCode ? "Code" : "Shell"}</div>
+            <div className="octopus-exec-shell-label">{isCode ? t("chat.messageList.code") : t("chat.messageList.shell")}</div>
             {shellCommand ? <div className="octopus-exec-shell-command-row group/command">
               <button
                 aria-label={isCode ? shellCommand : `$ ${shellCommand}`}
@@ -2612,8 +2638,8 @@ function CommandActivity({ command, isCode = false, message }: {
                 {isCode ? null : <span aria-hidden="true">$</span>}
                 <code>{shellCommand}</code>
               </button>
-              <ShellCopyButton label={isCode ? "Copy code" : "Copy command"} value={shellCommand} />
-            </div> : <div className="octopus-exec-shell-no-output" role="status">Command unavailable</div>}
+              <ShellCopyButton label={isCode ? t("chat.messageList.copyCode") : t("chat.messageList.copyCommand")} value={shellCommand} />
+            </div> : <div className="octopus-exec-shell-no-output" role="status">{t("chat.messageList.commandUnavailable")}</div>}
             {terminalInputs.map((input, index) => (
               <pre className="octopus-exec-shell-input" key={`${input}:${index}`}><span aria-hidden="true">&gt; </span>{input}</pre>
             ))}
@@ -2621,14 +2647,14 @@ function CommandActivity({ command, isCode = false, message }: {
               <pre className="octopus-exec-shell-output vertical-scroll-fade-mask">
                 <span className="octopus-exec-shell-output-content">
                   {section.stream ? <span className="octopus-exec-shell-label">{section.stream}{"\n"}</span> : null}
-                  {section.text ? <TerminalAnsiText text={section.text} /> : lifecycle === "active" ? null : <span className="octopus-exec-shell-no-output">{model.notices.length || model.phase === "unknown" ? "No output available" : "No output"}</span>}
+                  {section.text ? <TerminalAnsiText text={section.text} /> : lifecycle === "active" ? null : <span className="octopus-exec-shell-no-output">{model.notices.length || model.phase === "unknown" ? t("chat.messageList.noOutputAvailable") : t("chat.messageList.noOutput")}</span>}
                 </span>
               </pre>
-              <ShellCopyButton label={section.stream ? `Copy ${section.stream}` : "Copy output"} value={section.text} />
+              <ShellCopyButton label={section.stream ? t("chat.messageList.copyStream", { stream: section.stream }) : t("chat.messageList.copyOutput")} value={section.text} />
             </div>)}
             <div className="octopus-exec-shell-footer">
               {success ? (
-                <span className="octopus-exec-shell-success"><Glyph aria-hidden="true" name="check" size={10} />Success</span>
+                <span className="octopus-exec-shell-success"><Glyph aria-hidden="true" name="check" size={10} />{t("chat.messageList.success")}</span>
               ) : (
                 <span>{commandOutcomeLabel(model, isCode)}</span>
               )}
@@ -2671,11 +2697,12 @@ function useCopyFeedback(value: string, durationMs: number): [boolean, () => voi
 
 function ShellCopyButton({ label, value }: { label: string; value: string }) {
   const [copied, onCopy] = useCopyFeedback(value, 2_000);
+  const t = useTranslate();
 
   return (
     <span className="octopus-exec-shell-copy-anchor">
-      <MessageTooltip label={copied ? "Copied" : label}>
-        <button aria-label={copied ? "Copied" : label} className="octopus-exec-shell-copy" onClick={copied ? undefined : onCopy} type="button">
+      <MessageTooltip label={copied ? t("chat.messageList.copied") : label}>
+        <button aria-label={copied ? t("chat.messageList.copied") : label} className="octopus-exec-shell-copy" onClick={copied ? undefined : onCopy} type="button">
           <Glyph aria-hidden="true" name={copied ? "check" : "copy"} size={14} />
         </button>
       </MessageTooltip>
@@ -2820,6 +2847,7 @@ function useTruncatedArtifactPayload(
   const exactPayloadNeeded = payloadProjection.truncated === true && payloadProjection[flag] === true;
   const [resolvedPayload, setResolvedPayload] = useState<Record<string, unknown> | null>(null);
   const [payloadError, setPayloadError] = useState("");
+  const t = useTranslate();
 
   useEffect(() => {
     setResolvedPayload(null);
@@ -2858,6 +2886,7 @@ function DynamicToolExecActivity({ message, onOpenFile }: {
     "contains_process_output",
     "Command",
   );
+  const t = useTranslate();
 
   const data = resolvedPayload
     ? { ...sourceData, ...resolvedPayload, _payload_projection: { ...payloadProjection, resolved: true } }
@@ -2865,7 +2894,7 @@ function DynamicToolExecActivity({ message, onOpenFile }: {
   return (
     <>
       <ExecActivity message={dynamicToolExecMessage({ ...message, eventData: data })} onOpenFile={onOpenFile} />
-      {payloadError ? <div className="activity-command-error">Full command output unavailable · {payloadError}</div> : null}
+      {payloadError ? <div className="activity-command-error">{t("chat.messageList.fullCommandOutputUnavailable", { error: payloadError })}</div> : null}
     </>
   );
 }
@@ -2892,7 +2921,7 @@ function shellArgument(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
-function dynamicToolFileMessage(message: ChatRenderMessage, presentation: DynamicToolPresentation): ChatRenderMessage {
+function dynamicToolFileMessage(message: ChatRenderMessage, presentation: DynamicToolPresentation, t?: Translate): ChatRenderMessage {
   const data = message.eventData ?? {};
   const argumentsValue = eventRecord(data.arguments);
   const body = eventRecord(data.body ?? data.result);
@@ -2906,7 +2935,7 @@ function dynamicToolFileMessage(message: ChatRenderMessage, presentation: Dynami
   ).map(eventString).filter(Boolean);
   const argumentPath = eventString(argumentsValue.path);
   const target = argumentPath || presentation.target;
-  const operation = dynamicToolOperationLabel(presentation);
+  const operation = dynamicToolOperationLabel(presentation, t);
   const changes = declaredChanges.length
     ? declaredChanges
     : (changedPaths.length ? changedPaths : target ? [target] : []).map((path) => ({
@@ -2926,6 +2955,7 @@ function dynamicToolFileMessage(message: ChatRenderMessage, presentation: Dynami
 
 function MovementEvidence({ message }: { message: ChatRenderMessage }) {
   const data = message.eventData ?? {};
+  const t = useTranslate();
   const movement = eventRecord(data._movement);
   const runtime = eventRecord(eventRecord(movement.metadata).runtime);
   const from = eventEndpoint(movement.from);
@@ -2934,15 +2964,15 @@ function MovementEvidence({ message }: { message: ChatRenderMessage }) {
   return (
     <StructuredActivity
       glyph="binding"
-      label={[message.label || "Artifact movement", from && to ? `${from} → ${to}` : ""].filter(Boolean).join(" · ")}
+      label={[message.label || t("chat.messageList.artifactMovement"), from && to ? `${from} → ${to}` : ""].filter(Boolean).join(" · ")}
       status="complete"
       details={[
-        ["Movement", seq],
-        ["Artifact", message.artifactId ?? ""],
-        ["Run", eventString(runtime.run) || message.runId || ""],
-        ["Checkpoint", eventString(runtime.checkpoint)],
-        ["Interface", eventString(runtime.interface) || message.interfaceId || ""],
-        ["Evidence", message.text],
+        [t("chat.messageList.movement"), seq],
+        [t("chat.messageList.artifact"), message.artifactId ?? ""],
+        [t("chat.messageList.run"), eventString(runtime.run) || message.runId || ""],
+        [t("chat.messageList.checkpoint"), eventString(runtime.checkpoint)],
+        [t("chat.messageList.interface"), eventString(runtime.interface) || message.interfaceId || ""],
+        [t("chat.messageList.evidence"), message.text],
       ]}
     />
   );
@@ -2953,6 +2983,7 @@ function LifecycleEvidence({ kind, message }: {
   message: ChatRenderMessage;
 }) {
   const data = message.eventData ?? {};
+  const t = useTranslate();
   const identity = eventRecord(data._event);
   const movement = eventRecord(data._movement);
   const lifecycle = eventString(data.lifecycle) || eventString(identity.lifecycle) || (kind === "turn_completed" ? "completed" : "started");
@@ -2962,10 +2993,10 @@ function LifecycleEvidence({ kind, message }: {
       label={humanizeStatus(kind)}
       status={lifecycle}
       details={[
-        ["Turn", eventString(data.turn_id ?? data.turnId ?? identity.turn_id)],
-        ["Item", eventString(data.item_id ?? data.itemId ?? identity.item_id)],
-        ["Movement", typeof movement.seq === "number" ? String(movement.seq) : ""],
-        ["Artifact", message.artifactId ?? ""],
+        [t("chat.messageList.turn"), eventString(data.turn_id ?? data.turnId ?? identity.turn_id)],
+        [t("chat.messageList.item"), eventString(data.item_id ?? data.itemId ?? identity.item_id)],
+        [t("chat.messageList.movement"), typeof movement.seq === "number" ? String(movement.seq) : ""],
+        [t("chat.messageList.artifact"), message.artifactId ?? ""],
       ]}
     />
   );
@@ -2977,6 +3008,7 @@ function FileActivity({ message, onOpenFile }: { message: ChatRenderMessage; onO
     "contains_unified_diff",
     "Activity",
   );
+  const t = useTranslate();
 
   const data = resolvedPayload
     ? { ...sourceData, ...resolvedPayload, _payload_projection: sourceData._payload_projection }
@@ -2985,11 +3017,11 @@ function FileActivity({ message, onOpenFile }: { message: ChatRenderMessage; onO
     return (
       <div className="octopus-inline-activity min-w-0">
         <Glyph aria-hidden="true" className="icon-xs shrink-0" name="edit" />
-        <CadencedShimmerText>Editing files</CadencedShimmerText>
+        <CadencedShimmerText>{t("chat.messageList.editingFiles")}</CadencedShimmerText>
       </div>
     );
   }
-  const changes = projectedActivityFileChanges(data, Boolean(exactPayloadNeeded && !resolvedPayload));
+  const changes = projectedActivityFileChanges(data, Boolean(exactPayloadNeeded && !resolvedPayload), t);
   const projectedDiff = exactPayloadNeeded && !resolvedPayload
     ? ""
     : activityUnifiedDiff(data) || eventString(data._projected_diff) || eventString(data.diff);
@@ -3002,7 +3034,7 @@ function FileActivity({ message, onOpenFile }: { message: ChatRenderMessage; onO
         diff={projectedDiff || message.text}
         lifecycle="complete"
         onOpenFile={onOpenFile}
-        path={eventString(data.path) || "files"}
+        path={eventString(data.path) || t("chat.messageList.filesFallback")}
       />
     );
   }
@@ -3010,7 +3042,7 @@ function FileActivity({ message, onOpenFile }: { message: ChatRenderMessage; onO
   return (
     <div className="activity-file-list">
       {changes.map((change, index) => {
-        const path = change.path || `File ${index + 1}`;
+        const path = change.path || t("chat.messageList.fileNumber", { index: index + 1 });
         const changeKind = change.kind || "edit";
         return (
           <FileChangeActivity
@@ -3026,7 +3058,7 @@ function FileActivity({ message, onOpenFile }: { message: ChatRenderMessage; onO
           />
         );
       })}
-      {payloadError ? <div className="activity-file-error">Full diff unavailable · {payloadError}</div> : null}
+      {payloadError ? <div className="activity-file-error">{t("chat.messageList.fullDiffUnavailable", { error: payloadError })}</div> : null}
     </div>
   );
 }
@@ -3043,18 +3075,14 @@ function FileChangeActivity({ added, changeKind, deleted, detailsLoading = false
 }) {
   const [expanded, setExpanded] = useState(false);
   const reducedMotion = useShouldReduceMotion();
-  const operation = changeKind === "add"
-    ? "creating"
-    : changeKind === "delete"
-      ? "deleting"
-      : "editing";
+  const t = useTranslate();
   const action = lifecycle === "active"
-    ? `${operation[0].toLocaleUpperCase()}${operation.slice(1)}`
+    ? t(changeKind === "add" ? "chat.messageList.actionCreating" : changeKind === "delete" ? "chat.messageList.actionDeleting" : "chat.messageList.actionEditing")
     : lifecycle === "stopped"
-      ? `Stopped ${operation}`
+      ? t(changeKind === "add" ? "chat.messageList.actionStoppedCreating" : changeKind === "delete" ? "chat.messageList.actionStoppedDeleting" : "chat.messageList.actionStoppedEditing")
       : lifecycle === "error"
-        ? "Rejected"
-        : operation === "creating" ? "Created" : operation === "deleting" ? "Deleted" : "Edited";
+        ? t("chat.messageList.actionRejected")
+        : t(changeKind === "add" ? "chat.messageList.actionCreated" : changeKind === "delete" ? "chat.messageList.actionDeleted" : "chat.messageList.actionEdited");
   const active = lifecycle === "active";
   const hasStats = added !== undefined || deleted !== undefined;
   const verifiedNoContentChange = lifecycle === "complete"
@@ -3063,7 +3091,7 @@ function FileChangeActivity({ added, changeKind, deleted, detailsLoading = false
     && deleted === 0;
   const completedExpanded = expanded && lifecycle === "complete";
   const summary = completedExpanded
-    ? changeKind === "add" ? "Created file" : changeKind === "delete" ? "Deleted file" : "Edited file"
+    ? t(changeKind === "add" ? "chat.messageList.summaryCreatedFile" : changeKind === "delete" ? "chat.messageList.summaryDeletedFile" : "chat.messageList.summaryEditedFile")
     : action;
   const contents = (
     <>
@@ -3091,7 +3119,7 @@ function FileChangeActivity({ added, changeKind, deleted, detailsLoading = false
       <div className="activity-file-header group/activity-header">
         <button
           aria-expanded={expanded}
-          aria-label={`Toggle diff for ${activityPathLabel(path)}`}
+          aria-label={t("chat.messageList.toggleDiff", { path: activityPathLabel(path) })}
           className="activity-file-disclosure-button cursor-interaction"
           onClick={() => setExpanded((current) => !current)}
           type="button"
@@ -3106,11 +3134,11 @@ function FileChangeActivity({ added, changeKind, deleted, detailsLoading = false
         transition={{ duration: reducedMotion ? 0 : 0.3, ease: [0.19, 1, 0.22, 1] }}
       >
         {detailsLoading ? (
-          <OcLoadingRows className="activity-file-empty-detail" label="Loading full diff…" />
+          <OcLoadingRows className="activity-file-empty-detail" label={t("chat.messageList.loadingFullDiff")} />
         ) : diff.trim() ? (
           <InlineUnifiedDiff added={added} changeKind={changeKind} deleted={deleted} diff={diff} path={path} />
         ) : (
-          <div className="activity-file-empty-detail">{verifiedNoContentChange ? "No changes" : "Diff unavailable"}</div>
+          <div className="activity-file-empty-detail">{verifiedNoContentChange ? t("chat.messageList.noChanges") : t("chat.messageList.diffUnavailable")}</div>
         )}
       </motion.div>
     </div>
@@ -3157,6 +3185,7 @@ function activityUnifiedDiff(data: Record<string, unknown>): string {
 function projectedActivityFileChanges(
   data: Record<string, unknown>,
   suppressProjectedDiff: boolean,
+  t: Translate,
 ): ProjectedActivityFileChange[] {
   const body = eventRecord(data.body ?? data.result);
   const declared = eventArray(body.changes ?? data.changes).map((entry) => eventRecord(entry));
@@ -3170,7 +3199,7 @@ function projectedActivityFileChanges(
   const unified = suppressProjectedDiff
     ? ""
     : activityUnifiedDiff(data) || eventString(data._projected_diff) || eventString(data.diff);
-  const parsed = unifiedDiffFileChanges(unified);
+  const parsed = unifiedDiffFileChanges(unified, t);
   const parsedByPath = new Map(parsed.map((change) => [change.path, change]));
   const base = declared.length
     ? declared.map((change, index) => ({
@@ -3178,7 +3207,7 @@ function projectedActivityFileChanges(
       deleted: optionalEventNumber(change.deleted ?? change.lines_removed ?? change.linesRemoved),
       diff: eventString(change.diff ?? change.unified_diff ?? change.unifiedDiff),
       kind: activityFileChangeKind(change.kind ?? change.type),
-      path: activityFileChangePath(change) || `File ${index + 1}`,
+      path: activityFileChangePath(change) || t("chat.messageList.fileNumber", { index: index + 1 }),
     }))
     : changedPaths.map((path) => ({ kind: "update" as const, path }));
   if (!base.length) return parsed;
@@ -3199,14 +3228,14 @@ function activityFileChangeKind(value: unknown): ActivityFileChangeKind {
   return "update";
 }
 
-function unifiedDiffFileChanges(diff: string): ProjectedActivityFileChange[] {
+function unifiedDiffFileChanges(diff: string, t: Translate): ProjectedActivityFileChange[] {
   if (!diff.trim()) return [];
   const starts = [...diff.matchAll(/^diff --git /gm)].map((match) => match.index ?? 0);
   const sections = starts.length
     ? starts.map((start, index) => diff.slice(start, starts[index + 1] ?? diff.length))
     : [diff];
   return sections.flatMap((section, index) => {
-    const path = unifiedDiffFilePath(section) || (sections.length === 1 ? "files" : `File ${index + 1}`);
+    const path = unifiedDiffFilePath(section) || (sections.length === 1 ? t("chat.messageList.filesFallback") : t("chat.messageList.fileNumber", { index: index + 1 }));
     let added = 0;
     let deleted = 0;
     let inHunk = false;
@@ -3242,8 +3271,9 @@ function InlineUnifiedDiff({ added, changeKind, deleted, diff, path }: {
   diff: string;
   path: string;
 }) {
+  const t = useTranslate();
   return (
-    <Suspense fallback={<OcLoadingRows className="activity-file-diff-loading" label="Loading diff…" />}>
+    <Suspense fallback={<OcLoadingRows className="activity-file-diff-loading" label={t("chat.messageList.loadingDiff")} />}>
       <WorkingPatchDiff added={added} changeKind={changeKind} deleted={deleted} patch={diff} path={path} />
     </Suspense>
   );
@@ -3251,6 +3281,7 @@ function InlineUnifiedDiff({ added, changeKind, deleted, diff, path }: {
 
 function CollaborationActivity({ message }: { message: ChatRenderMessage }) {
   const data = message.eventData ?? {};
+  const t = useTranslate();
   const agentPath = eventString(data.agentPath) || eventString(data.agent_path);
   const receivers = eventArray(data.receiverThreadIds ?? data.receiver_thread_ids).map(eventString).filter(Boolean);
   const tool = eventString(data.tool);
@@ -3262,7 +3293,7 @@ function CollaborationActivity({ message }: { message: ChatRenderMessage }) {
         ? `${humanizeStatus(kind || "activity")} ${agentPath || "subagent"}`
         : `${humanizeStatus(tool || "collaboration")} ${receivers.length ? receivers.join(", ") : agentPath}`.trim()}
       status={eventString(data.status)}
-      details={[["Prompt", eventString(data.prompt)], ["Model", eventString(data.model)], ["Reasoning", eventString(data.reasoningEffort ?? data.reasoning_effort)]]}
+      details={[[t("chat.messageList.prompt"), eventString(data.prompt)], [t("chat.messageList.model"), eventString(data.model)], [t("chat.messageList.reasoning"), eventString(data.reasoningEffort ?? data.reasoning_effort)]]}
     />
   );
 }
@@ -3462,7 +3493,7 @@ function MessageActions({
   isLatestTurn = true,
   onContinueInNewTask,
   onEditUserMessage,
-  editLabel = "Edit message",
+  editLabel,
   onTogglePinnedMessage,
   pinned,
   pinning,
@@ -3480,6 +3511,7 @@ function MessageActions({
   taskActionsEnabled: boolean;
   user?: boolean;
 }) {
+  const t = useTranslate();
   if (!message.text && !message.artifactId) return null;
   const canContinue = taskActionsEnabled
     && !user
@@ -3489,12 +3521,12 @@ function MessageActions({
   const buttons = (
     <div className="flex items-center gap-0.5">
       {message.text ? (
-        <CopyActionButton label={user ? "Copy message" : "Copy"} value={message.text} />
+        <CopyActionButton label={user ? t("chat.messageList.copyMessage") : t("chat.messageList.copy")} value={message.text} />
       ) : null}
       {taskActionsEnabled && user && onEditUserMessage && message.eventKind !== "steering" && !message.pending ? (
         <MessageActionButton
           glyph="edit"
-          label={editLabel}
+          label={editLabel ?? t("chat.messageList.editMessage")}
           onClick={() => onEditUserMessage?.(message)}
         />
       ) : null}
@@ -3504,7 +3536,7 @@ function MessageActions({
           active={pinned}
           disabled={pinning}
           glyph={pinned ? "pin" : "pinOutline"}
-          label={pinned ? "Unpin message" : "Pin message for future turns"}
+          label={pinned ? t("chat.messageList.unpinMessage") : t("chat.messageList.pinMessageForFutureTurns")}
           onClick={() => void onTogglePinnedMessage(message)}
         />
       ) : null}
@@ -3539,7 +3571,7 @@ function MessageActions({
         {buttons}
       </div>
       {typeof message.eventData?._client_text_edit === "object" && message.eventData._client_text_edit ? (
-        <span className="ml-1.5 text-xs text-tertiary" title={`Edited display text. Original: ${String((message.eventData._client_text_edit as Record<string, unknown>).original_text ?? "")}`}>Edited</span>
+        <span className="ml-1.5 text-xs text-tertiary" title={t("chat.messageList.editedOriginalTitle", { original: String((message.eventData._client_text_edit as Record<string, unknown>).original_text ?? "") })}>{t("chat.messageList.edited")}</span>
       ) : null}
       <span className="ml-1.5 flex h-full items-center opacity-0 group-focus-within:opacity-100 group-hover:opacity-100" data-assistant-message-sent-time="true">
         <time className="text-xs text-tertiary" dateTime={new Date(message.createdAtMs).toISOString()}>
@@ -3557,6 +3589,7 @@ function ContinueTaskAction({ isLatestTurn, message, onContinue }: {
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const choiceRef = useRef<HTMLButtonElement>(null);
+  const t = useTranslate();
   const continueTask = () => {
     setConfirmOpen(false);
     onContinue?.(message);
@@ -3565,7 +3598,7 @@ function ContinueTaskAction({ isLatestTurn, message, onContinue }: {
     <>
       <MessageActionButton
         glyph="worktree"
-        label="Continue in new task"
+        label={t("chat.messageList.continueInNewTaskAction")}
         onClick={() => isLatestTurn ? continueTask() : setConfirmOpen(true)}
       />
       <OcDialog
@@ -3577,17 +3610,17 @@ function ContinueTaskAction({ isLatestTurn, message, onContinue }: {
         panelClassName="continue-task-dialog"
       >
             <OcDialogHeader
-              description="Later artifacts and external changes remain in the current task, so the new task may not match its latest projected state."
+              description={t("chat.messageList.continueFromMessageDetail")}
               leading={<Glyph name="worktree" size={18} />}
-              title="Continue from this message?"
+              title={t("chat.messageList.continueFromMessage")}
               titleId="continue-task-dialog-title"
             />
             <button autoFocus className="continue-task-dialog-choice" onClick={continueTask} ref={choiceRef} type="button">
               <Glyph name="newTask" size={16} />
-              <span><strong>New task</strong><small>Continue from this message in a new Octopus task</small></span>
+              <span><strong>{t("chat.messageList.newTask")}</strong><small>{t("chat.messageList.continueInNewTask")}</small></span>
             </button>
             <OcDialogFooter>
-              <OcButton onClick={() => setConfirmOpen(false)} size="sm" variant="secondary">Cancel</OcButton>
+              <OcButton onClick={() => setConfirmOpen(false)} size="sm" variant="secondary">{t("common.cancel")}</OcButton>
             </OcDialogFooter>
       </OcDialog>
     </>
@@ -3623,6 +3656,7 @@ let activeReadAloudId = "";
 function ReadAloudActionButton({ messageId, text }: { messageId: string; text: string }) {
   const [speaking, setSpeaking] = useState(false);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const t = useTranslate();
   const supported = typeof window !== "undefined"
     && "speechSynthesis" in window
     && "SpeechSynthesisUtterance" in window;
@@ -3653,7 +3687,7 @@ function ReadAloudActionButton({ messageId, text }: { messageId: string; text: s
     <MessageActionButton
       active={speaking}
       glyph={speaking ? "stop" : "volume"}
-      label={speaking ? "Stop reading" : "Read aloud"}
+      label={speaking ? t("chat.messageList.stopReading") : t("chat.messageList.readAloud")}
       onClick={() => {
         if (speaking) {
           window.speechSynthesis.cancel();
@@ -3682,7 +3716,7 @@ function ReadAloudActionButton({ messageId, text }: { messageId: string; text: s
 
 function CopyActionButton({
   label,
-  title = "Copy",
+  title,
   value,
 }: {
   label: string;
@@ -3690,11 +3724,12 @@ function CopyActionButton({
   value: string;
 }) {
   const [copied, onCopy] = useCopyFeedback(value, 1_500);
+  const t = useTranslate();
 
   return (
-    <MessageTooltip label={copied ? "Copied" : title}>
+    <MessageTooltip label={copied ? t("chat.messageList.copied") : title ?? t("chat.messageList.copy")}>
       <button
-        aria-label={copied ? "Copied" : label}
+        aria-label={copied ? t("chat.messageList.copied") : label}
         className={ACTION_BUTTON}
         onClick={onCopy}
         type="button"

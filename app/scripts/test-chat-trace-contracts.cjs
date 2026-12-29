@@ -787,6 +787,7 @@ async function verifyTranscriptLayout() {
     ...React, ...toolPresentation, ...reasoningSummary, ...conversationTraceModule,
     ...typescriptModule("src/components/chat/subagentActivity.ts"), ...typescriptModule("src/components/chat/commandActivityModel.ts"),
     useShouldReduceMotion: () => reducedMotion,
+    useTranslate: () => (key, params) => englishCatalog.formatMessage("en", key, params),
     Glyph: ({ name }) => React.createElement("span", { "data-glyph": name }),
     ShimmerActivityScope: ({ children }) => children,
     CadencedShimmerText: ({ children, className, active }) => React.createElement("span", { className, "data-active": Boolean(active) }, children),
@@ -800,6 +801,13 @@ async function verifyTranscriptLayout() {
       return React.createElement("div", { ...props, style: { ...props.style, ...animate } });
     } },
   };
+  const englishCatalog = (() => {
+    const filename = path.join(appRoot, "src/i18n/catalog.ts");
+    const compiled = ts.transpileModule(fs.readFileSync(filename, "utf8"), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const module = { exports: {} };
+    Function("require", "module", "exports", compiled)(require, module, module.exports);
+    return module.exports;
+  })();
   function renderModule(value, names, dependencies) {
     const tree = ts.createSourceFile("layout.tsx", value, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const selected = tree.statements.filter((node) => !ts.isImportDeclaration(node) && (!names || names.includes(node.name?.text)));

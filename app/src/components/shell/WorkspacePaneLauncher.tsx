@@ -8,6 +8,7 @@ import { OcButton, OcIconButton, OcMenuItem } from "../../design-system/componen
 import { OcDropdown } from "../../design-system/OcDropdown";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import { ShellTooltip } from "./ShellTooltip";
+import { useTranslate } from "../../i18n/I18nProvider";
 import type { LauncherAddressDraft } from "./useWorkspacePaneState";
 import "./workspacePaneLauncher.css";
 
@@ -22,8 +23,6 @@ export type WorkspacePaneAddAction = {
   title: string;
 };
 
-const ADDRESS_LABEL = "Search or enter a URL";
-
 export type WorkspacePaneLauncherAddress = LauncherAddressDraft & {
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -37,6 +36,7 @@ export function WorkspacePaneLauncher({ actions, address, addressRef, browserOnl
   onAction: (actionId: string) => void;
   onClose: () => void;
 }) {
+  const t = useTranslate();
   const headingId = useId();
   const errorId = useId();
   const { workspaceLauncherShortcuts } = useClientPreferences();
@@ -86,7 +86,7 @@ export function WorkspacePaneLauncher({ actions, address, addressRef, browserOnl
       setPreferences({ workspaceLauncherShortcuts: { order, visible: [...selected] } }, { requirePersistence: true });
       setDraft(null);
     } catch (error) {
-      setCustomizeError(`Could not save shortcuts: ${error instanceof Error ? error.message : String(error)}`);
+      setCustomizeError(t("shell.workspacePaneLauncher.saveError", { error: error instanceof Error ? error.message : String(error) }));
     }
   }
 
@@ -103,7 +103,7 @@ export function WorkspacePaneLauncher({ actions, address, addressRef, browserOnl
     <div className="workspace-pane-launcher-content">
       {browserOnly ? <div className="flex flex-col items-center gap-3">
         <Glyph name="browser" size={32} />
-        <h2 className="text-lg font-medium">Browser</h2>
+        <h2 className="text-lg font-medium">{t("shell.workspacePaneLauncher.browser")}</h2>
       </div> : null}
       {addressRef ? <form aria-busy={navigationPending} className="workspace-pane-launcher-address-form" role="search" onSubmit={(event) => {
         event.preventDefault();
@@ -114,7 +114,7 @@ export function WorkspacePaneLauncher({ actions, address, addressRef, browserOnl
           <input
             aria-describedby={addressError ? errorId : undefined}
             aria-invalid={Boolean(addressError) || undefined}
-            aria-label={ADDRESS_LABEL}
+            aria-label={t("shell.workspacePaneLauncher.addressLabel")}
             autoCapitalize="none"
             autoComplete="off"
             disabled={!address}
@@ -125,24 +125,24 @@ export function WorkspacePaneLauncher({ actions, address, addressRef, browserOnl
               event.stopPropagation();
               address?.onChange("");
             }}
-            placeholder={address ? ADDRESS_LABEL : "Browser available in Live"}
+            placeholder={address ? t("shell.workspacePaneLauncher.addressLabel") : t("shell.workspacePaneLauncher.liveBrowserOnly")}
             readOnly={navigationPending}
             ref={addressRef}
             spellCheck={false}
             value={addressValue}
           />
-          <OcIconButton className="workspace-pane-launcher-go" disabled={!address || !addressValue.trim() || navigationPending} glyph="arrowLeft" label="Go" size="xs" type="submit" variant="ghost" />
+          <OcIconButton className="workspace-pane-launcher-go" disabled={!address || !addressValue.trim() || navigationPending} glyph="arrowLeft" label={t("shell.workspacePaneLauncher.go")} size="xs" type="submit" variant="ghost" />
         </div>
         {addressError ? <p className="workspace-pane-launcher-error" id={errorId} role="alert">{addressError}</p> : null}
       </form> : null}
 
-      {browserOnly ? null : actions.length === 0 ? <p className="workspace-pane-launcher-empty">No tabs are available for this workspace.</p> : <section className="workspace-pane-launcher-section" aria-labelledby={headingId}>
+      {browserOnly ? null : actions.length === 0 ? <p className="workspace-pane-launcher-empty">{t("shell.workspacePaneLauncher.noTabs")}</p> : <section className="workspace-pane-launcher-section" aria-labelledby={headingId}>
         <header className="workspace-pane-launcher-heading">
-          <h2 id={headingId}>{draft ? "Customize shortcuts" : "Open"}</h2>
+          <h2 id={headingId}>{draft ? t("shell.workspacePaneLauncher.customizeShortcuts") : t("shell.workspacePaneLauncher.open")}</h2>
           <div className="workspace-pane-launcher-options">
-            {!draft ? <OcIconButton buttonRef={moreButtonRef} glyph="more" label="More tools" onClick={() => setMoreOpen((open) => !open)} size="xs" variant="ghost" /> : null}
+            {!draft ? <OcIconButton buttonRef={moreButtonRef} glyph="more" label={t("shell.workspacePaneLauncher.moreTools")} onClick={() => setMoreOpen((open) => !open)} size="xs" variant="ghost" /> : null}
             <OcButton buttonRef={customizeButtonRef} className="workspace-pane-launcher-edit-button" disabled={sorting} onClick={editShortcuts} size="xs" variant="ghost">
-              {draft ? "Done" : "Customize"}
+              {draft ? t("common.done") : t("shell.workspacePaneLauncher.customize")}
             </OcButton>
           </div>
         </header>
@@ -167,9 +167,9 @@ export function WorkspacePaneLauncher({ actions, address, addressRef, browserOnl
               </button>
             </ShellTooltip>
           </li>)}
-        </ul> : <p className="workspace-pane-launcher-empty">No shortcuts selected.</p>}
+        </ul> : <p className="workspace-pane-launcher-empty">{t("shell.workspacePaneLauncher.noShortcuts")}</p>}
         {customizeError ? <p className="workspace-pane-launcher-error" role="alert">{customizeError}</p> : null}
-        <OcDropdown anchorRef={moreButtonRef} align="end" aria-label="More tools" contentWidth="panel" onOpenChange={setMoreOpen} open={moreOpen && !draft}>
+        <OcDropdown anchorRef={moreButtonRef} align="end" aria-label={t("shell.workspacePaneLauncher.moreTools")} contentWidth="panel" onOpenChange={setMoreOpen} open={moreOpen && !draft}>
           <WorkspacePaneActionMenu actions={actions} onAction={(id) => { setMoreOpen(false); onAction(id); }} />
         </OcDropdown>
       </section>}
@@ -183,6 +183,7 @@ function SortableShortcut({ action, onToggle, reduceMotion, selected }: {
   reduceMotion: boolean;
   selected: boolean;
 }) {
+  const t = useTranslate();
   const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef, transform, transition } = useSortable({
     id: action.id,
     transition: reduceMotion ? null : undefined,
@@ -202,7 +203,7 @@ function SortableShortcut({ action, onToggle, reduceMotion, selected }: {
       buttonRef={setActivatorNodeRef}
       className="workspace-pane-shortcut-handle"
       glyph="drag"
-      label={`Move ${action.title}`}
+      label={t("shell.workspacePaneLauncher.move", { title: action.title })}
       size="xs"
       variant="ghost"
     />
@@ -213,6 +214,7 @@ export function WorkspacePaneActionMenu({ actions, onAction }: {
   actions: WorkspacePaneAddAction[];
   onAction: (actionId: string) => void;
 }) {
+  const t = useTranslate();
   const [groupId, setGroupId] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const previousGroupRef = useRef<string | null>(null);
@@ -248,7 +250,7 @@ export function WorkspacePaneActionMenu({ actions, onAction }: {
     setGroupId(null);
   }}>
     {group ? <>
-      <OcMenuItem aria-label="Back to tools" label={group.title} leadingIcon="navigateBack" role="menuitem" onClick={(event) => {
+      <OcMenuItem aria-label={t("shell.workspacePaneLauncher.backToTools")} label={group.title} leadingIcon="navigateBack" role="menuitem" onClick={(event) => {
         event.preventDefault();
         setGroupId(null);
       }} />

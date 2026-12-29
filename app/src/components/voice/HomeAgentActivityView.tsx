@@ -3,6 +3,7 @@ import { ChatView } from "../ChatView";
 import type { AdmittedClientSurfaceDocument } from "../../client-surfaces/types";
 import type { TopologySnapshot } from "../../data/topology";
 import type { FilesOpenTarget } from "../files/types";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function HomeAgentActivityView({ commandsActive = true, onOpenFiles, searchFocusTick, surfaces, topology, workspace }: {
   commandsActive?: boolean;
@@ -12,8 +13,9 @@ export function HomeAgentActivityView({ commandsActive = true, onOpenFiles, sear
   topology: TopologySnapshot;
   workspace: ChatWorkspace;
 }) {
+  const t = useTranslate();
   return (
-    <section aria-label="Home activity" className="home-activity-view">
+    <section aria-label={t("voice.homeAgentActivityView.homeActivity")} className="home-activity-view">
       <div className="home-activity-view__body">
         <ChatView
           commandsActive={commandsActive}

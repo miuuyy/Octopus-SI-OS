@@ -11,7 +11,13 @@
     "description": "Fast open models on Cerebras through a Cerebras API key.",
     "developer": "Cerebras",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Cerebras",
+        "description": "通过 Cerebras API Key 使用 Cerebras 上的快速开放模型。"
+      }
+    }
   },
   "members": [
     {

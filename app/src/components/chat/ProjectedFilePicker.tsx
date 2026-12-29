@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObjec
 import type { OctopusWorkerEnvironmentFileEntry } from "../../electron";
 import { Glyph } from "../IconGlyphs";
 import { OctopusSpinner } from "../navigation/OctopusSpinner";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import {
   ComposerSuggestionEmpty,
   ComposerSuggestionMenu,
@@ -31,6 +32,7 @@ export function ProjectedFilePicker({
   onClose: () => void;
   source: ProjectedFileSource;
 }) {
+  const t = useTranslate();
   const listId = useId();
   const [currentPath, setCurrentPath] = useState("");
   const [entries, setEntries] = useState<OctopusWorkerEnvironmentFileEntry[]>([]);
@@ -90,7 +92,7 @@ export function ProjectedFilePicker({
     if (!transport?.listWorkerEnvironmentFiles) {
       setEntries([]);
       setLoading(false);
-      setError("Projected file attachment requires the Octopus desktop interface.");
+      setError(t("chat.projectedFilePicker.desktopRequired"));
       return () => { cancelled = true; };
     }
     void transport.listWorkerEnvironmentFiles({
@@ -151,7 +153,7 @@ export function ProjectedFilePicker({
     if (entry.kind !== "file" || attachingPath) return;
     const transport = window.octopusTransport;
     if (!transport?.readWorkerEnvironmentFileAttachment) {
-      setError("Projected file attachment requires the Octopus desktop interface.");
+      setError(t("chat.projectedFilePicker.desktopRequired"));
       return;
     }
     setAttachingPath(entry.path);
@@ -233,7 +235,7 @@ export function ProjectedFilePicker({
     <div className="flex min-w-0 items-center gap-1 px-row-x">
       {currentPath ? (
         <button
-          aria-label="Back to parent folder"
+          aria-label={t("chat.projectedFilePicker.backToParent")}
           className="cursor-interaction inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-tertiary hover:bg-[var(--color-background-secondary-ghost-hover,var(--color-token-list-hover-background))] hover:text-default disabled:opacity-40"
           disabled={Boolean(attachingPath)}
           onClick={stepBackToParent}
@@ -246,14 +248,14 @@ export function ProjectedFilePicker({
       <input
         aria-activedescendant={filteredEntries[selectedIndex] ? `${listId}-opt-${selectedIndex}` : undefined}
         aria-controls={listId}
-        aria-label="Search projected files"
+        aria-label={t("chat.projectedFilePicker.searchAria")}
         className="w-full min-w-0 flex-1 bg-transparent px-0 py-row-y text-sm text-default placeholder:text-tertiary !outline-none"
         onChange={(event) => {
           setLocalQuery(event.currentTarget.value);
           setSelectedIndex(0);
         }}
         onKeyDown={(event) => handlePickerKeyDown(event, "search")}
-        placeholder="Search files…"
+        placeholder={t("chat.projectedFilePicker.searchPlaceholder")}
         ref={searchRef}
         type="text"
         value={localQuery}
@@ -262,7 +264,7 @@ export function ProjectedFilePicker({
   ) : currentPath ? (
     <div className="flex min-w-0 items-center gap-1 px-row-x py-1">
       <button
-        aria-label="Back to parent folder"
+        aria-label={t("chat.projectedFilePicker.backToParent")}
         className="cursor-interaction inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-tertiary hover:bg-[var(--color-background-secondary-ghost-hover,var(--color-token-list-hover-background))] hover:text-default disabled:opacity-40"
         disabled={Boolean(attachingPath)}
         onClick={stepBackToParent}
@@ -279,7 +281,7 @@ export function ProjectedFilePicker({
 
   return (
     <ComposerSuggestionMenu
-      ariaLabel="Attach projected file"
+      ariaLabel={t("chat.projectedFilePicker.attachAria")}
       dataAttribute={{ "data-composer-projected-file-picker": "true" }}
       fadeMaskVariant="bottom"
       header={header}
@@ -295,7 +297,7 @@ export function ProjectedFilePicker({
       {loading ? (
         <div className="flex items-center gap-2 px-row-x py-row-y text-sm text-tertiary">
           <OctopusSpinner className="size-4" />
-          <span>Reading projected files…</span>
+          <span>{t("chat.projectedFilePicker.reading")}</span>
         </div>
       ) : null}
       {!loading && error ? (
@@ -305,12 +307,12 @@ export function ProjectedFilePicker({
         </div>
       ) : null}
       {!loading && !error && !filteredEntries.length ? (
-        <ComposerSuggestionEmpty>No matching files</ComposerSuggestionEmpty>
+        <ComposerSuggestionEmpty>{t("chat.projectedFilePicker.noMatches")}</ComposerSuggestionEmpty>
       ) : null}
       {!loading && !error ? filteredEntries.map((entry, index) => {
         const disabled = (entry.kind !== "directory" && entry.kind !== "file") || Boolean(attachingPath);
         const detail = entry.kind === "file"
-          ? [entry.path !== entry.name ? entry.path : "", formatFileSize(entry.size)].filter(Boolean).join(" · ")
+          ? [entry.path !== entry.name ? entry.path : "", formatFileSize(entry.size, t)].filter(Boolean).join(" · ")
           : entry.path !== entry.name ? entry.path : undefined;
         return (
           <ComposerSuggestionRow
@@ -337,8 +339,8 @@ export function ProjectedFilePicker({
   );
 }
 
-function formatFileSize(value: number | null): string {
-  if (value == null) return "file";
+function formatFileSize(value: number | null, t: Translate): string {
+  if (value == null) return t("chat.projectedFilePicker.fileFallback");
   if (value < 1_000) return `${value} B`;
   if (value < 1_000_000) return `${Math.max(1, Math.round(value / 1_000))} KB`;
   return `${(value / 1_000_000).toFixed(value < 10_000_000 ? 1 : 0)} MB`;

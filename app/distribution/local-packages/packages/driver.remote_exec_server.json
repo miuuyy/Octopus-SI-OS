@@ -11,7 +11,13 @@
     "description": "Files, commands and processes on a remote machine reached through its exec server.",
     "developer": "Octopus",
     "category": "worker_environment",
-    "icon": "sites"
+    "icon": "sites",
+    "localized": {
+      "zh-Hans": {
+        "name": "远程执行服务器",
+        "description": "通过远程机器的执行服务器访问其文件、命令和进程。"
+      }
+    }
   },
   "members": [
     {

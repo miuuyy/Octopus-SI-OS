@@ -3,6 +3,7 @@ import { useShouldReduceMotion } from "../../appearance";
 import { OctopusTerminal } from "../terminal/OctopusTerminal";
 import { createLaunchShellSession } from "../terminal/shellSession";
 import { OctopusLoadingLogo } from "../OctopusLoadingLogo";
+import { useTranslate } from "../../i18n/I18nProvider";
 
 export function LaunchTerminal({
   greeting,
@@ -13,6 +14,7 @@ export function LaunchTerminal({
   leaving: boolean;
   onExited: () => void;
 }) {
+  const t = useTranslate();
   const reduceMotion = useShouldReduceMotion();
   const [phase, setPhase] = useState<"greeting" | "terminal">(greeting ? "greeting" : "terminal");
   const session = useMemo(() => createLaunchShellSession(), []);
@@ -32,7 +34,7 @@ export function LaunchTerminal({
   const exitVisible = leaving && phase !== "greeting";
 
   return (
-    <main aria-label="Octopus launch" className="launch-scene" data-leaving={exitVisible || undefined} data-phase={phase}>
+    <main aria-label={t("onboarding.launchTerminal.octopusLaunch")} className="launch-scene" data-leaving={exitVisible || undefined} data-phase={phase}>
       <div className="launch-scene-terminal">
         <OctopusTerminal id="terminal-panel-launch" session={session} />
       </div>

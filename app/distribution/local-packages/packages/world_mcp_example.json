@@ -11,7 +11,13 @@
     "description": "The connection module and client life that connected MCP servers share.",
     "developer": "Octopus",
     "category": "connector",
-    "icon": "plugins"
+    "icon": "plugins",
+    "localized": {
+      "zh-Hans": {
+        "name": "MCP 客户端",
+        "description": "已连接的 MCP 服务器共享的连接模块与客户端生命周期。"
+      }
+    }
   },
   "members": [
     {

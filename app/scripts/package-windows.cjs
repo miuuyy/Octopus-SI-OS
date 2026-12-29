@@ -356,7 +356,7 @@ async function packageWindows({ installer = true } = {}) {
     if (fs.existsSync(application) || fs.existsSync(application + ".asar")) throw new Error("Electron runtime contains an unexpected preinstalled application");
     fs.mkdirSync(application);
     writeDesktopNotices(application);
-    for (const name of ["dist", "electron", "package.json", "schemas"]) {
+    for (const name of ["dist", "electron", "package.json", "schemas", "shared"]) {
       copyTree(path.join(app, name), path.join(application, name), { recursive: true });
     }
     copyTree(path.join(repoRoot, "schemas"), path.join(resources, "schemas"), { recursive: true });

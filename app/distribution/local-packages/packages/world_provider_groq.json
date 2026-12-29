@@ -11,7 +11,13 @@
     "description": "Open models on Groq hardware through a Groq API key.",
     "developer": "Groq",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Groq",
+        "description": "通过 Groq API Key 使用 Groq 硬件上的开放模型。"
+      }
+    }
   },
   "members": [
     {

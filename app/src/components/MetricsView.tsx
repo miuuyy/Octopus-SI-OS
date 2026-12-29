@@ -3,6 +3,9 @@ import { Glyph, type GlyphName } from "./IconGlyphs";
 import { OcDropdown } from "../design-system/OcDropdown";
 import { hasProjectionBridge } from "../projectionClient";
 import { useProjectionGeneration } from "../projectionLive";
+import { useTranslate } from "../i18n/I18nProvider";
+import { errorText } from "../errorText";
+import type { MessageKey } from "../i18n/catalog";
 import { formatTime } from "../runtimeFormat";
 import {
   DAY_MS,
@@ -27,12 +30,12 @@ const REFRESH_MS = 10_000;
 const PANEL_ROWS = 8;
 const CHART_HEIGHT = 240;
 
-const SIGNALS: Array<{ id: MetricSignalId; label: string; glyph: GlyphName }> = [
-  { id: "movements", label: "Movements", glyph: "worktree" },
-  { id: "runs", label: "Active runs", glyph: "pulse" },
-  { id: "tool_calls", label: "Tool calls", glyph: "tool" },
-  { id: "marks", label: "Marks", glyph: "check" },
-  { id: "refusals", label: "Refused deliveries", glyph: "warning" },
+const SIGNALS: Array<{ id: MetricSignalId; labelKey: MessageKey; glyph: GlyphName }> = [
+  { id: "movements", labelKey: "dashboard.metrics.movements", glyph: "worktree" },
+  { id: "runs", labelKey: "dashboard.metrics.activeRuns", glyph: "pulse" },
+  { id: "tool_calls", labelKey: "dashboard.metrics.toolCalls", glyph: "tool" },
+  { id: "marks", labelKey: "dashboard.metrics.marks", glyph: "check" },
+  { id: "refusals", labelKey: "dashboard.metrics.refusedDeliveries", glyph: "warning" },
 ];
 
 function useCalmGeneration(): number {
@@ -50,6 +53,7 @@ function useCalmGeneration(): number {
 }
 
 export function MetricsView({ query }: { query: string }) {
+  const t = useTranslate();
   const [period, setPeriod] = useState<MetricPeriod>("24h");
   const [signal, setSignal] = useState<MetricSignalId>("movements");
   const [customOpen, setCustomOpen] = useState(false);
@@ -62,8 +66,8 @@ export function MetricsView({ query }: { query: string }) {
   const projectionAvailable = hasProjectionBridge();
   const refreshKey = useCalmGeneration();
   const load = useCallback(
-    async () => ({ data: await loadMetrics(period, appliedCustomRange) }),
-    [appliedCustomRange, period],
+    async () => ({ data: await loadMetrics(period, appliedCustomRange, t) }),
+    [appliedCustomRange, period, t],
   );
   const metrics = useProjectionResource<MetricsModel>({ enabled: projectionAvailable, load, resourceKey: "metrics", refreshKey });
   const customValid = customRange.start.length > 0
@@ -74,25 +78,25 @@ export function MetricsView({ query }: { query: string }) {
     return (
       <section className="workspace-empty">
         <Glyph name="metrics" size={28} />
-        <strong>Projection bridge unavailable</strong>
-        <span>Metrics reads ledger projections through Electron</span>
+        <strong>{t("dashboard.metrics.bridgeTitle")}</strong>
+        <span>{t("dashboard.metrics.bridgeDetail")}</span>
       </section>
     );
   }
   const model = metrics.data;
   if (model === null) {
     return metrics.error
-      ? <ProjectionResourceFailure detail={metrics.error} onRetry={metrics.retry} retrying={metrics.phase === "initial-loading"} title="Unable to load metrics" />
-      : <ProjectionResourceLoading label="Loading metrics" />;
+      ? <ProjectionResourceFailure detail={errorText(metrics.error, t)} onRetry={metrics.retry} rawDetail={metrics.error} retrying={metrics.phase === "initial-loading"} title={t("dashboard.metrics.unableToLoad")} />
+      : <ProjectionResourceLoading label={t("dashboard.metrics.loading")} />;
   }
   const selected = SIGNALS.find((item) => item.id === signal) ?? SIGNALS[0];
 
   return (
     <section className="observability-view">
       {metrics.error ? (
-        <ProjectionResourceIssue detail={metrics.error} onRetry={metrics.retry} retrying={metrics.phase === "refreshing"} title="Metrics could not be refreshed" />
+        <ProjectionResourceIssue detail={errorText(metrics.error, t)} onRetry={metrics.retry} rawDetail={metrics.error} retrying={metrics.phase === "refreshing"} title={t("dashboard.metrics.refreshFailed")} />
       ) : null}
-      <div className="observability-commandbar" aria-label="Metrics time range">
+      <div className="observability-commandbar" aria-label={t("dashboard.metrics.timeRangeAria")}>
         <div className="observability-periods">
           {(Object.keys(METRIC_PERIODS) as Array<Exclude<MetricPeriod, "custom">>).map((value) => (
             <button
@@ -114,15 +118,15 @@ export function MetricsView({ query }: { query: string }) {
               onClick={() => setCustomOpen((open) => !open)}
               type="button"
             >
-              Custom
+              {t("dashboard.metrics.custom")}
             </button>
-            <OcDropdown anchorRef={customAnchorRef} align="end" className="observability-custom-popover" role="dialog" aria-label="Custom metrics range" onOpenChange={setCustomOpen} open={customOpen} style={{ position: "fixed", width: 260, minWidth: 0 }} sideOffset={6}>
+            <OcDropdown anchorRef={customAnchorRef} align="end" className="observability-custom-popover" role="dialog" aria-label={t("dashboard.metrics.customRangeAria")} onOpenChange={setCustomOpen} open={customOpen} style={{ position: "fixed", width: 260, minWidth: 0 }} sideOffset={6}>
               <label>
-                <span>From</span>
+                <span>{t("dashboard.metrics.from")}</span>
                 <input type="date" value={customRange.start} onChange={(event) => setCustomRange((current) => ({ ...current, start: event.target.value }))} />
               </label>
               <label>
-                <span>To</span>
+                <span>{t("dashboard.metrics.to")}</span>
                 <input type="date" value={customRange.end} onChange={(event) => setCustomRange((current) => ({ ...current, end: event.target.value }))} />
               </label>
               <button
@@ -134,7 +138,7 @@ export function MetricsView({ query }: { query: string }) {
                 }}
                 type="button"
               >
-                Apply range
+                {t("dashboard.metrics.applyRange")}
               </button>
             </OcDropdown>
           </div>
@@ -142,7 +146,7 @@ export function MetricsView({ query }: { query: string }) {
       </div>
 
       <section className="observability-panel observability-overview">
-        <div className="observability-signal-strip" role="group" aria-label="Chart metric">
+        <div className="observability-signal-strip" role="group" aria-label={t("dashboard.metrics.chartMetric")}>
           {SIGNALS.map((item) => (
             <button
               aria-pressed={item.id === signal}
@@ -151,7 +155,7 @@ export function MetricsView({ query }: { query: string }) {
               onClick={() => setSignal(item.id)}
               type="button"
             >
-              <span className="observability-signal-label"><Glyph name={item.glyph} size={14} />{item.label}</span>
+              <span className="observability-signal-label"><Glyph name={item.glyph} size={14} />{t(item.labelKey)}</span>
               <span className="observability-signal-value">
                 <strong>{compactCount(model.totals[item.id])}</strong>
                 <Change current={model.totals[item.id]} previous={model.previous[item.id]} />
@@ -159,25 +163,25 @@ export function MetricsView({ query }: { query: string }) {
             </button>
           ))}
         </div>
-        <ActivityChart end={model.end} label={selected.label} note={model.bucketLabel} series={model.series[selected.id]} start={model.start} />
+        <ActivityChart end={model.end} label={t(selected.labelKey)} note={model.bucketLabel} series={model.series[selected.id]} start={model.start} />
       </section>
 
       <div className="observability-grid">
-        <Panel title="Busiest runs" detail="Movements">
-          <BarList empty="No runs in this range" query={query} rows={model.runs} />
+        <Panel title={t("dashboard.metrics.busiestRuns")} detail={t("dashboard.metrics.movements")}>
+          <BarList empty={t("dashboard.metrics.noRunsInThisRange")} query={query} rows={model.runs} />
         </Panel>
-        <Panel title="Interfaces" detail="Artifacts received">
-          <TrendList empty="No interface activity in this range" query={query} rows={model.interfaces} />
+        <Panel title={t("dashboard.metrics.interfaces")} detail={t("dashboard.metrics.artifactsReceived")}>
+          <TrendList empty={t("dashboard.metrics.noInterfaceActivityInThisRange")} query={query} rows={model.interfaces} />
         </Panel>
-        <Panel title="What moved" detail="Unique artifacts">
-          <ShareList empty="No artifacts in this range" query={query} rows={model.artifacts} />
+        <Panel title={t("dashboard.metrics.whatMoved")} detail={t("dashboard.metrics.uniqueArtifacts")}>
+          <ShareList empty={t("dashboard.metrics.noArtifactsInThisRange")} query={query} rows={model.artifacts} />
         </Panel>
-        <Panel title="Marks and checks" detail="Outcomes">
-          <ShareList empty="No checks in this range" query={query} rows={model.checks} />
+        <Panel title={t("dashboard.metrics.marksAndChecks")} detail={t("dashboard.metrics.outcomes")}>
+          <ShareList empty={t("dashboard.metrics.noChecksInThisRange")} query={query} rows={model.checks} />
         </Panel>
       </div>
 
-      <Panel title="Recent events">
+      <Panel title={t("dashboard.metrics.recentEvents")}>
         <EventTable events={model.events} query={query} />
       </Panel>
     </section>
@@ -199,9 +203,10 @@ function compactCount(value: number): string {
 }
 
 function Change({ current, previous }: { current: number; previous: number }) {
+  const t = useTranslate();
   if (previous === 0 || current === previous) return null;
   const change = Math.round(((current - previous) / previous) * 100);
-  return <em title={`${previous.toLocaleString()} in the previous period`}>{change > 0 ? "↑" : "↓"} {Math.abs(change)}%</em>;
+  return <em title={t("dashboard.metrics.previousPeriod", { count: previous.toLocaleString() })}>{change > 0 ? "↑" : "↓"} {Math.abs(change)}%</em>;
 }
 
 function Panel({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
@@ -214,7 +219,8 @@ function Panel({ title, detail, children }: { title: string; detail?: string; ch
 }
 
 function Empty({ query, children }: { query: string; children: string }) {
-  return <div className="observability-empty">{query.trim() ? "Nothing matches the search" : children}</div>;
+  const t = useTranslate();
+  return <div className="observability-empty">{query.trim() ? t("dashboard.metrics.noSearchMatch") : children}</div>;
 }
 
 function BarList({ empty, query, rows }: { empty: string; query: string; rows: MetricRow[] }) {
@@ -326,6 +332,7 @@ function Sparkline({ series }: { series: number[] }) {
 }
 
 function ActivityChart({ end, label, note, series, start }: { end: number; label: string; note: string; series: number[]; start: number }) {
+  const t = useTranslate();
   const chartRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(820);
   const [hovered, setHovered] = useState<number | null>(null);
@@ -359,7 +366,7 @@ function ActivityChart({ end, label, note, series, start }: { end: number; label
     setHovered(Math.min(points.length - 1, Math.max(0, Math.round((x / plotWidth) * (points.length - 1)))));
   };
   return (
-    <div aria-label={`${label}, ${note.toLowerCase()}`} className="observability-chart" onPointerLeave={() => setHovered(null)} onPointerMove={hover} ref={chartRef} role="img">
+    <div aria-label={t("dashboard.metrics.chartAria", { label, note: note.toLowerCase() })} className="observability-chart" onPointerLeave={() => setHovered(null)} onPointerMove={hover} ref={chartRef} role="img">
       <svg height={CHART_HEIGHT} viewBox={`0 0 ${width} ${CHART_HEIGHT}`} width={width}>
         <defs>
           <pattern height="7" id="observability-chart-dots" patternUnits="userSpaceOnUse" width="7">
@@ -419,8 +426,9 @@ function linePath(points: Array<{ x: number; y: number }>): string {
 }
 
 function EventTable({ events, query }: { events: MetricEvent[]; query: string }) {
+  const t = useTranslate();
   const shown = matching(events, query, (event) => `${event.label} ${event.action} ${event.route} ${event.run}`).slice(0, 30);
-  if (!shown.length) return <Empty query={query}>No events in this range</Empty>;
+  if (!shown.length) return <Empty query={query}>{t("dashboard.metrics.noEventsInThisRange")}</Empty>;
   return (
     <ul className="observability-list is-events">
       {shown.map((event) => (

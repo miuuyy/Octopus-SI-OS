@@ -5,6 +5,7 @@ import type { OctopusClientAccessProfile } from "../../electron";
 import { Glyph } from "../IconGlyphs";
 import { OctopusEmptyState } from "../OctopusSurface";
 import type { ProjectedAssistantCodeComment } from "../chat/assistantDirectives";
+import { useTranslate } from "../../i18n/I18nProvider";
 import { WorkerEnvironmentSurfacePanel } from "./RunEnvironmentView";
 import {
   dispatchOpenWorkerEnvironmentPane,
@@ -23,6 +24,7 @@ type Props = {
 };
 
 export function WorkerEnvironmentPaneTab({ accessProfile, assistantCodeComments = [], snapshot, surfaces, target }: Props) {
+  const t = useTranslate();
   const resolved = resolveWorkerEnvironment(snapshot, target.workerEnvironmentId);
   if (!resolved) {
     return (
@@ -46,7 +48,7 @@ export function WorkerEnvironmentPaneTab({ accessProfile, assistantCodeComments 
           className="h-full min-h-0 flex-1 select-none"
           description="The exact admitted client-surface revision behind this tab is no longer projected. Close the tab and reopen the current revision."
           icon={<Glyph name="plugins" size={32} />}
-          title="Worker Environment surface changed"
+          title={t("workerEnv.workerEnvironmentPaneTab.surfaceChanged")}
         />
       </div>
     );
@@ -59,7 +61,7 @@ export function WorkerEnvironmentPaneTab({ accessProfile, assistantCodeComments 
           className="h-full min-h-0 flex-1 select-none"
           description="The exact projected surface behind this tab is no longer available. Close the tab and reopen a surface from the current room projection."
           icon={<Glyph name="ee" size={32} />}
-          title="Worker Environment surface changed"
+          title={t("workerEnv.workerEnvironmentPaneTab.surfaceChanged")}
         />
       </div>
     );

@@ -1,5 +1,6 @@
 import { lazy, type ComponentType } from "react";
 import type { ClientSurfaceDescriptor, SurfaceChrome } from "../shell/surfaceTypes";
+import type { MessageKey } from "../i18n/catalog";
 
 const MetricsView = lazy(() => import("../components/MetricsView").then((module) => ({ default: module.MetricsView })));
 const UsageView = lazy(() => import("../components/UsageView").then((module) => ({ default: module.UsageView })));
@@ -12,7 +13,9 @@ type BuiltinSurfaceContext = {
 type BuiltinSurfaceContribution = {
   surfaceId: string;
   label: string;
+  labelKey?: MessageKey;
   description: string;
+  descriptionKey?: MessageKey;
   glyph: ClientSurfaceDescriptor["glyph"];
   order: number;
   placements: ClientSurfaceDescriptor["placements"];
@@ -25,7 +28,9 @@ const CONTRIBUTIONS = [
   {
     surfaceId: "metrics",
     label: "Metrics",
+    labelKey: "dashboard.metrics.title",
     description: "Read-only activity and distribution lenses.",
+    descriptionKey: "settings.surfaces.descriptionMetrics",
     glyph: "metrics",
     order: 45,
     placements: ["shell"],
@@ -34,6 +39,7 @@ const CONTRIBUTIONS = [
       workspace: "panel",
       titlebarGlyph: "metrics",
       searchPlaceholder: "Search metric rows...",
+      searchPlaceholderKey: "dashboard.metrics.search",
     },
     hostClassName: "is-metrics",
     component: MetricsView,
@@ -41,7 +47,9 @@ const CONTRIBUTIONS = [
   {
     surfaceId: "usage",
     label: "Usage",
+    labelKey: "usage.usage.title",
     description: "Local provider token activity and API-equivalent cost.",
+    descriptionKey: "settings.surfaces.descriptionUsage",
     glyph: "dollar",
     order: 46,
     placements: ["shell"],
@@ -49,6 +57,7 @@ const CONTRIBUTIONS = [
       topbar: "wide",
       workspace: "panel",
       searchPlaceholder: "Search usage rows...",
+      searchPlaceholderKey: "usage.usage.searchPlaceholder",
     },
     hostClassName: "is-usage",
     component: UsageView,
@@ -72,7 +81,9 @@ export function materializeBuiltinClientExtensionSurface(
   return {
     id: contribution.surfaceId,
     label: contribution.label,
+    labelKey: contribution.labelKey,
     description: contribution.description,
+    descriptionKey: contribution.descriptionKey,
     glyph: contribution.glyph,
     rendererKind: "extension.builtin",
     order: contribution.order,

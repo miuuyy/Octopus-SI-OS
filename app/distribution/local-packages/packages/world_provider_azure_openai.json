@@ -11,7 +11,13 @@
     "description": "A model deployment in your Azure OpenAI resource.",
     "developer": "Microsoft",
     "category": "provider",
-    "icon": "sparkles"
+    "icon": "sparkles",
+    "localized": {
+      "zh-Hans": {
+        "name": "Azure OpenAI",
+        "description": "你 Azure OpenAI 资源中的一个模型部署。"
+      }
+    }
   },
   "members": [
     {

@@ -12,6 +12,8 @@ import type {
   OctopusNativeBrowserViewerState,
 } from "../../electron";
 import { formatProjectionError } from "../../projectionClient";
+import { formatMessage } from "../../i18n/catalog";
+import { useTranslate, type Translate } from "../../i18n/I18nProvider";
 import { OcButton, OcIconButton, OcMenuItem, OcMenuSurface } from "../../design-system/components";
 import { Glyph, type GlyphName } from "../IconGlyphs";
 import { OctopusEmptyState } from "../OctopusSurface";
@@ -30,6 +32,12 @@ import browserCursorAsset from "../../assets/browser-cursor.png";
 import { BrowserDownloads } from "./BrowserDownloads";
 
 type CdpBrowserFrame = { data: string; metadata: OctopusCdpViewerFrameMetadata; mimeType: "image/jpeg" };
+
+/**
+ * Surfaces that do not have a translator yet (the site-test surface reuses
+ * `browserPageFromSurface`) still read the English catalog.
+ */
+const englishCatalog: Translate = (key, params) => formatMessage("en", key, params);
 
 export function BrowserSurface({ active, environment, surface }: { active: boolean; environment: WorkerEnvironmentProjection; surface?: WorkerEnvironmentSurfaceProjection }) {
   if (surface?.mode === "direct" && surface.protocol === "browser.native.downloads.v1") {
@@ -63,45 +71,47 @@ function BrowserConnectionState({ title, description, children, onRetry }: {
   children?: ReactNode;
   onRetry?: () => void;
 }) {
+  const t = useTranslate();
   return <section className="we-browser-connection-state">
     <div className="we-browser-connection-copy" role="status">
       <Glyph name="browser" size={32} />
       <h2>{title}</h2>
       <p>{description}</p>
     </div>
-    {onRetry ? <OcButton onClick={onRetry} size="sm" variant="secondary">Try again</OcButton> : null}
-    {children ? <details className="we-browser-details"><summary>Technical details</summary>{children}</details> : null}
+    {onRetry ? <OcButton onClick={onRetry} size="sm" variant="secondary">{t("workerEnv.browser.tryAgain")}</OcButton> : null}
+    {children ? <details className="we-browser-details"><summary>{t("workerEnv.browser.technicalDetails")}</summary>{children}</details> : null}
   </section>;
 }
 
 function UnavailableNativeBrowserSurface({ environment, surface }: { environment: WorkerEnvironmentProjection; surface: WorkerEnvironmentSurfaceProjection }) {
+  const t = useTranslate();
   const previousSession = dataText(surface.data, "reason_code") === "host_unavailable";
   const lastAddress = dataText(surface.data, "last_known_url");
   const lastTitle = dataText(surface.data, "last_known_title");
   return <div className="we-browser-shell is-native is-unavailable">
-    <div className="we-browser-toolbar" role="toolbar" aria-label="Browser navigation">
-      <div className="we-browser-history" role="group" aria-label="Navigation">
-        <BrowserToolbarButton disabled glyph="navigateBack" label="Back" />
-        <BrowserToolbarButton disabled glyph="navigateBack" reverse label="Forward" />
+    <div className="we-browser-toolbar" role="toolbar" aria-label={t("workerEnv.browser.navigationAria")}>
+      <div className="we-browser-history" role="group" aria-label={t("workerEnv.browser.navigationGroupAria")}>
+        <BrowserToolbarButton disabled glyph="navigateBack" label={t("workerEnv.browser.back")} />
+        <BrowserToolbarButton disabled glyph="navigateBack" reverse label={t("workerEnv.browser.forward")} />
         <span className="we-browser-navigation-divider" aria-hidden="true" />
-        <BrowserToolbarButton disabled glyph="refresh" label="Reload page" />
+        <BrowserToolbarButton disabled glyph="refresh" label={t("workerEnv.browser.reloadPage")} />
       </div>
       <div className="we-browser-address-slot"><div className="we-browser-address">
-        <input aria-label="Last known browser address" readOnly placeholder="Enter a URL" value={lastAddress} onFocus={(event) => event.currentTarget.select()} />
+        <input aria-label={t("workerEnv.browser.lastKnownAddressAria")} readOnly placeholder={t("workerEnv.browser.enterUrl")} value={lastAddress} onFocus={(event) => event.currentTarget.select()} />
       </div></div>
-      <div className="we-browser-actions"><BrowserToolbarButton disabled glyph="download" label="Downloads" /></div>
-      <div className="we-browser-actions"><BrowserToolbarButton disabled glyph="more" label="More browser actions" /></div>
+      <div className="we-browser-actions"><BrowserToolbarButton disabled glyph="download" label={t("workerEnv.browser.downloads")} /></div>
+      <div className="we-browser-actions"><BrowserToolbarButton disabled glyph="more" label={t("workerEnv.browser.moreActions")} /></div>
     </div>
     <div className="we-browser-body">
-      <BrowserConnectionState title={previousSession ? "Browser session disconnected" : "Browser unavailable"}
+      <BrowserConnectionState title={previousSession ? t("workerEnv.browser.sessionDisconnected") : t("workerEnv.browser.unavailable")}
         description={previousSession
-          ? "This page belonged to a previous browser session that is no longer connected. Ask Octopus to open a new browser page in this task to continue."
-          : "This browser page is unavailable. Ask Octopus to open a new browser page in this task to continue."}>
+          ? t("workerEnv.browser.previousSessionDescription")
+          : t("workerEnv.browser.unavailableDescription")}>
         <dl>
-          {lastTitle ? <><dt>Last page</dt><dd>{lastTitle}</dd></> : null}
-          {lastAddress ? <><dt>Last address</dt><dd>{lastAddress}</dd></> : null}
-          <dt>Reason</dt><dd>{dataText(surface.data, "detail") || "No live browser connection is available."}</dd>
-          <dt>Task</dt><dd>{environment.runId}</dd><dt>Room</dt><dd>{environment.id}</dd>
+          {lastTitle ? <><dt>{t("workerEnv.browser.lastPage")}</dt><dd>{lastTitle}</dd></> : null}
+          {lastAddress ? <><dt>{t("workerEnv.browser.lastAddress")}</dt><dd>{lastAddress}</dd></> : null}
+          <dt>{t("workerEnv.browser.reason")}</dt><dd>{dataText(surface.data, "detail") || t("workerEnv.browser.noConnectionDetail")}</dd>
+          <dt>{t("workerEnv.browser.taskLabel")}</dt><dd>{environment.runId}</dd><dt>{t("workerEnv.browser.roomLabel")}</dt><dd>{environment.id}</dd>
         </dl>
       </BrowserConnectionState>
     </div>
@@ -109,7 +119,8 @@ function UnavailableNativeBrowserSurface({ environment, surface }: { environment
 }
 
 function ProjectedBrowserSurface({ active, environment, surface }: { active: boolean; environment: WorkerEnvironmentProjection; surface?: WorkerEnvironmentSurfaceProjection }) {
-  const fixturePages = useMemo(() => browserFixturePages(surface), [surface]);
+  const t = useTranslate();
+  const fixturePages = useMemo(() => browserFixturePages(surface, t), [surface, t]);
   const [fixtureHistory, setFixtureHistory] = useState<BrowserFixturePage[]>(fixturePages.length ? [fixturePages[0]] : []);
   const [fixtureCursor, setFixtureCursor] = useState(0);
   const [addressDraft, setAddressDraft] = useState(fixturePages[0]?.url ?? "");
@@ -139,8 +150,8 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
   const pendingManualActionRef = useRef<OctopusCdpViewerActionRequest | null>(null);
   const pendingDirectReloadRef = useRef(false);
   const fixtureInteractive = surface?.mode === "fixture";
-  const evidencePage = surface?.mode === "evidence" ? browserPageFromSurface(surface) : null;
-  const fixturePage = fixtureHistory[fixtureCursor] ?? fixturePages[0] ?? browserPageFromSurface(surface);
+  const evidencePage = surface?.mode === "evidence" ? browserPageFromSurface(surface, t) : null;
+  const fixturePage = fixtureHistory[fixtureCursor] ?? fixturePages[0] ?? browserPageFromSurface(surface, t);
   const protocol = surface?.protocol.trim().toLowerCase() ?? "";
   const requiresNativeAttach = surface?.mode === "direct" && protocol === "cdp";
   const cdpTransportAvailable = requiresNativeAttach
@@ -185,7 +196,7 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
       window.clearTimeout(fixtureLoadTimerRef.current);
       fixtureLoadTimerRef.current = null;
     }
-    const pages = browserFixturePages(surface);
+    const pages = browserFixturePages(surface, t);
     setFixtureHistory(pages.length ? [pages[0]] : []);
     setFixtureCursor(0);
     setAddressDraft(pages[0]?.url ?? "");
@@ -231,16 +242,16 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
     if (!requiresNativeAttach) return;
     setAddressDraft(projectedPageUrl);
     if (environment.lifecycle !== "active") {
-      setCdpError("This browser room is no longer active.");
+      setCdpError(t("workerEnv.browser.roomInactive"));
       return;
     }
     const transport = window.octopusTransport;
     if (!cdpTransportAvailable || !transport) {
-      setCdpError("Native CDP viewing is available only in the Octopus desktop client.");
+      setCdpError(t("workerEnv.browser.cdpViewingRequiresDesktop"));
       return;
     }
     if (!projectedTargetId) {
-      setCdpError("This room has not projected an exact browser target.");
+      setCdpError(t("workerEnv.browser.noExactTarget"));
       return;
     }
     const attachmentId = crypto.randomUUID();
@@ -336,9 +347,9 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
     if (!requested) return;
     const page = fixturePages.find((candidate) => candidate.url === requested) ?? {
       url: requested,
-      title: "Unavailable Test page",
-      heading: "Page is not in this Test fixture",
-      body: "The isolated browser does not contact the network. Add this URL to the projected fixture descriptor to simulate it.",
+      title: t("workerEnv.browser.unavailableTestPage"),
+      heading: t("workerEnv.browser.notInFixtureHeading"),
+      body: t("workerEnv.browser.notInFixtureBody"),
     };
     setFixtureHistory((current) => [...current.slice(0, fixtureCursor + 1), page]);
     setFixtureCursor((current) => current + 1);
@@ -501,30 +512,30 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
         openBrowserFind();
       }}
     >
-      <div className="we-browser-toolbar" role="toolbar" aria-label="Browser navigation">
-        <div className="we-browser-history" role="group" aria-label="Navigation">
+      <div className="we-browser-toolbar" role="toolbar" aria-label={t("workerEnv.browser.navigationAria")}>
+        <div className="we-browser-history" role="group" aria-label={t("workerEnv.browser.navigationGroupAria")}>
           <BrowserToolbarButton
-            label="Back"
+            label={t("workerEnv.browser.back")}
             glyph="navigateBack"
             disabled={fixtureInteractive ? fixtureCursor === 0 : readOnly || !cdpState?.canGoBack}
             onClick={() => moveBrowserHistory(-1)}
           />
           <BrowserToolbarButton
-            label="Forward"
+            label={t("workerEnv.browser.forward")}
             glyph="navigateBack"
             reverse
             disabled={fixtureInteractive ? fixtureCursor >= fixtureHistory.length - 1 : readOnly || !cdpState?.canGoForward}
             onClick={() => moveBrowserHistory(1)}
           />
           <span className="we-browser-navigation-divider" aria-hidden="true" />
-          <BrowserToolbarButton label={loading && cdpState?.connected ? "Stop loading page" : "Reload page"} glyph={loading && cdpState?.connected ? "close" : "refresh"} disabled={!fixtureInteractive && (readOnly || !(directViewer || cdpState?.connected))} onClick={() => {
+          <BrowserToolbarButton label={loading && cdpState?.connected ? t("workerEnv.browser.stopLoadingPage") : t("workerEnv.browser.reloadPage")} glyph={loading && cdpState?.connected ? "close" : "refresh"} disabled={!fixtureInteractive && (readOnly || !(directViewer || cdpState?.connected))} onClick={() => {
             if (loading && cdpState?.connected) void runManualCdpAction({ sessionId: cdpState.sessionId, action: "stop" });
             else reloadBrowser();
           }} />
         </div>
         <div className="we-browser-address-slot"><div className="we-browser-address">
           <input
-            aria-label="Browser address"
+            aria-label={t("workerEnv.browser.addressAria")}
             autoCapitalize="none"
             autoComplete="off"
             readOnly={!fixtureInteractive && (readOnly || !cdpState?.connected)}
@@ -548,35 +559,35 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
               navigateBrowser();
               event.currentTarget.blur();
             }}
-            placeholder="Enter a URL"
+            placeholder={t("workerEnv.browser.enterUrl")}
             ref={addressInputRef}
             spellCheck={false}
             type="text"
             value={address}
           />
           {externalAddress ? <BrowserToolbarButton
-            label="Open in default browser"
+            label={t("workerEnv.browser.openInDefaultBrowser")}
             glyph="openExternal"
             onClick={() => window.open(externalAddress, "_blank", "noopener,noreferrer")}
           /> : null}
         </div></div>
         <div className="we-browser-actions" ref={menuRef}>
-          <BrowserToolbarButton aria-expanded={menuOpen} aria-haspopup="menu" label="More browser actions" glyph="more" onClick={() => setMenuOpen((current) => !current)} />
+          <BrowserToolbarButton aria-expanded={menuOpen} aria-haspopup="menu" label={t("workerEnv.browser.moreActions")} glyph="more" onClick={() => setMenuOpen((current) => !current)} />
           {menuOpen ? (
-            <OcMenuSurface aria-label="Browser actions" className="we-browser-menu" role="menu">
+            <OcMenuSurface aria-label={t("workerEnv.browser.actionsAria")} className="we-browser-menu" role="menu">
               <OcMenuItem
                 disabled={readOnly || !cdpState?.connected}
-                label="Find in page"
+                label={t("workerEnv.browser.findInPage")}
                 onClick={openBrowserFind}
                 role="menuitem"
                 trailing={<span>{window.octopusTransport?.platform === "win32" ? "Ctrl+F" : "⌘F"}</span>}
               />
               <div aria-hidden="true" className="mx-1 my-1 h-px bg-token-border" />
-              <div aria-label="Zoom" className="flex items-center gap-1 rounded-lg px-[var(--padding-row-x)] py-0.5 text-sm" role="group">
-                <span className="min-w-0 flex-1 truncate">Zoom</span>
+              <div aria-label={t("workerEnv.browser.zoom")} className="flex items-center gap-1 rounded-lg px-[var(--padding-row-x)] py-0.5 text-sm" role="group">
+                <span className="min-w-0 flex-1 truncate">{t("workerEnv.browser.zoom")}</span>
                 <div className="flex shrink-0 items-center overflow-hidden rounded-md border border-token-border bg-token-foreground/5 text-xs">
                   <button
-                    aria-label="Zoom out"
+                    aria-label={t("workerEnv.browser.zoomOut")}
                     className="flex h-6 w-6 cursor-interaction items-center justify-center border-0 bg-transparent text-token-description-foreground outline-none hover:bg-token-list-hover-background disabled:cursor-not-allowed disabled:opacity-40"
                     disabled={readOnly || !cdpState?.connected || (cdpState.zoom ?? 1) <= 0.5}
                     onClick={() => setBrowserZoom((cdpState?.zoom ?? 1) - 0.1)}
@@ -584,7 +595,7 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
                   >−</button>
                   <div className="w-11 border-x border-token-border py-0.5 text-center tabular-nums">{Math.round((cdpState?.zoom ?? 1) * 100)}%</div>
                   <button
-                    aria-label="Zoom in"
+                    aria-label={t("workerEnv.browser.zoomIn")}
                     className="flex h-6 w-6 cursor-interaction items-center justify-center border-0 bg-transparent text-token-description-foreground outline-none hover:bg-token-list-hover-background disabled:cursor-not-allowed disabled:opacity-40"
                     disabled={readOnly || !cdpState?.connected || (cdpState.zoom ?? 1) >= 2.5}
                     onClick={() => setBrowserZoom((cdpState?.zoom ?? 1) + 0.1)}
@@ -592,7 +603,7 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
                   >+</button>
                 </div>
                 <button
-                  aria-label="Reset"
+                  aria-label={t("workerEnv.browser.reset")}
                   className="flex h-6 w-6 shrink-0 cursor-interaction items-center justify-center rounded-md border-0 bg-transparent text-token-description-foreground outline-none hover:bg-token-list-hover-background disabled:cursor-not-allowed disabled:opacity-40"
                   disabled={readOnly || !cdpState?.connected || Math.abs((cdpState.zoom ?? 1) - 1) < 0.01}
                   onClick={() => setBrowserZoom(1)}
@@ -607,22 +618,22 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
       <div className="we-browser-status" role="status">
         <span className={activity?.status === "running" ? "we-browser-tool-active" : ""}>
           <Glyph name="browser" size={13} />
-          {fixtureInteractive ? "Test fixture" : manualControlEnabled ? "Manual input enabled" : cdpOpening ? "Connecting to browser" : activity?.status === "running" ? "Browser tool running" : cdpState?.connected ? framePainted ? "Live browser" : "Waiting for browser frame" : evidencePage ? "Browser evidence" : "Browser not connected"}
+          {fixtureInteractive ? t("workerEnv.browser.testFixture") : manualControlEnabled ? t("workerEnv.browser.manualInputEnabled") : cdpOpening ? t("workerEnv.browser.connectingToBrowser") : activity?.status === "running" ? t("workerEnv.browser.toolRunning") : cdpState?.connected ? framePainted ? t("workerEnv.browser.liveBrowser") : t("workerEnv.browser.waitingForBrowserFrame") : evidencePage ? t("workerEnv.browser.browserEvidence") : t("workerEnv.browser.browserNotConnected")}
         </span>
-        {manualControlEnabled ? <button onClick={releaseManualControl} type="button">Release manual input</button> : null}
+        {manualControlEnabled ? <button onClick={releaseManualControl} type="button">{t("workerEnv.browser.releaseManualInput")}</button> : null}
         <details>
-          <summary>Details</summary>
+          <summary>{t("workerEnv.browser.details")}</summary>
           <dl>
-            <dt>Task</dt><dd>{environment.runId}</dd>
-            <dt>Room</dt><dd>{environment.id}</dd>
-            <dt>Target</dt><dd>{cdpState?.targetId || projectedTargetId || "Not projected"}</dd>
-            <dt>Input</dt><dd>{manualControlEnabled ? "Your actions are outside the artifact log. Worker tools remain independent." : readOnly ? "Read-only viewer" : cdpState?.manualControllerPresent ? "Manual input belongs to another viewer" : "Watching; manual input is disabled"}</dd>
-            {activity ? <><dt>Tool</dt><dd>{activity.tool} · {activity.status} · movement {activity.sequence}</dd></> : null}
-            {tabs.length ? <><dt>Observed tabs</dt><dd><ul>{tabs.map((tab) => <li key={tab.id} aria-current={tab.id === projectedTargetId ? "page" : undefined}>{tab.title || tab.url || tab.id}{tab.id === projectedTargetId ? " · room target" : ""}</li>)}</ul></dd></> : null}
+            <dt>{t("workerEnv.browser.taskLabel")}</dt><dd>{environment.runId}</dd>
+            <dt>{t("workerEnv.browser.roomLabel")}</dt><dd>{environment.id}</dd>
+            <dt>{t("workerEnv.browser.targetLabel")}</dt><dd>{cdpState?.targetId || projectedTargetId || t("workerEnv.browser.notProjected")}</dd>
+            <dt>{t("workerEnv.browser.inputLabel")}</dt><dd>{manualControlEnabled ? t("workerEnv.browser.inputOutsideLog") : readOnly ? t("workerEnv.browser.readOnlyViewer") : cdpState?.manualControllerPresent ? t("workerEnv.browser.inputOtherViewer") : t("workerEnv.browser.watchingInputDisabled")}</dd>
+            {activity ? <><dt>{t("workerEnv.browser.toolLabel")}</dt><dd>{t("workerEnv.browser.toolStatusMovement", { tool: activity.tool, status: activity.status, sequence: activity.sequence })}</dd></> : null}
+            {tabs.length ? <><dt>{t("workerEnv.browser.observedTabs")}</dt><dd><ul>{tabs.map((tab) => <li key={tab.id} aria-current={tab.id === projectedTargetId ? "page" : undefined}>{tab.title || tab.url || tab.id}{tab.id === projectedTargetId ? t("workerEnv.browser.roomTargetSuffix") : ""}</li>)}</ul></dd></> : null}
           </dl>
         </details>
       </div>
-      {cdpError ? <div className="we-browser-control-error" role="alert"><span>{cdpError}</span>{!cdpState?.connected && cdpTransportAvailable && projectedTargetId && environment.lifecycle === "active" ? <button disabled={cdpOpening} onClick={() => setCdpGeneration((current) => current + 1)} type="button">Reconnect</button> : cdpState?.connected ? <button onClick={() => setCdpError("")} type="button">Dismiss</button> : null}</div> : null}
+      {cdpError ? <div className="we-browser-control-error" role="alert"><span>{cdpError}</span>{!cdpState?.connected && cdpTransportAvailable && projectedTargetId && environment.lifecycle === "active" ? <button disabled={cdpOpening} onClick={() => setCdpGeneration((current) => current + 1)} type="button">{t("workerEnv.browser.reconnect")}</button> : cdpState?.connected ? <button onClick={() => setCdpError("")} type="button">{t("workerEnv.browser.dismiss")}</button> : null}</div> : null}
       <div className="we-browser-body">
         {findOpen ? (
           <form
@@ -634,7 +645,7 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
           >
             <Glyph name="search" size={14} />
             <input
-              aria-label="Find in page"
+              aria-label={t("workerEnv.browser.findInPage")}
               onChange={(event) => {
                 setFindQuery(event.currentTarget.value);
                 setFindFound(null);
@@ -644,14 +655,14 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
                 event.preventDefault();
                 setFindOpen(false);
               }}
-              placeholder="Find"
+              placeholder={t("workerEnv.browser.findPlaceholder")}
               ref={findInputRef}
               value={findQuery}
             />
-            <span>{findFound === false ? "No match" : findFound === true ? "Match" : ""}</span>
-            <button aria-label="Previous match" disabled={!findQuery.trim()} onClick={() => submitBrowserFind(true)} type="button"><Glyph name="chevronUp" size={14} /></button>
-            <button aria-label="Next match" disabled={!findQuery.trim()} onClick={() => submitBrowserFind(false)} type="button"><Glyph name="chevronDown" size={14} /></button>
-            <button aria-label="Close find" onClick={() => setFindOpen(false)} type="button"><Glyph name="close" size={13} /></button>
+            <span>{findFound === false ? t("workerEnv.browser.noMatch") : findFound === true ? t("workerEnv.browser.match") : ""}</span>
+            <button aria-label={t("workerEnv.browser.previousMatch")} disabled={!findQuery.trim()} onClick={() => submitBrowserFind(true)} type="button"><Glyph name="chevronUp" size={14} /></button>
+            <button aria-label={t("workerEnv.browser.nextMatch")} disabled={!findQuery.trim()} onClick={() => submitBrowserFind(false)} type="button"><Glyph name="chevronDown" size={14} /></button>
+            <button aria-label={t("workerEnv.browser.closeFind")} onClick={() => setFindOpen(false)} type="button"><Glyph name="close" size={13} /></button>
           </form>
         ) : null}
         {loadError ? (
@@ -674,30 +685,30 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
         ) : requiresNativeAttach && cdpTransportAvailable && cdpState?.connected ? (
           <CdpBrowserViewer frame={cdpFrame} interactionEnabled={manualControlEnabled && !readOnly && active} onAction={runManualCdpAction} onPainted={setFramePainted} sessionId={cdpState.sessionId} />
         ) : requiresNativeAttach && cdpTransportAvailable && cdpOpening ? (
-          <LiveSurfaceEmpty glyph="browser" title="Connecting to browser" detail="Attaching to the exact CDP target projected by this Worker Environment…" />
+          <LiveSurfaceEmpty glyph="browser" title={t("workerEnv.browser.connectingToBrowser")} detail={t("workerEnv.browser.attachingDetail")} />
         ) : (
           <LiveSurfaceEmpty
             glyph="browser"
             title={requiresNativeAttach
-              ? "Browser attach is unavailable"
+              ? t("workerEnv.browser.attachUnavailable")
               : environment.session
-                ? "Direct browser view is not advertised"
-                : "No live browser session"}
+                ? t("workerEnv.browser.directViewNotAdvertised")
+                : t("workerEnv.browser.noLiveSession")}
             detail={requiresNativeAttach
-              ? "The projected CDP target could not be attached in this client."
+              ? t("workerEnv.browser.attachFailedDetail")
               : environment.session
-                ? "This room projects a browser session, but no supported viewer URL."
-                : "A live page appears here when this room opens a browser session."}
+                ? t("workerEnv.browser.noSupportedViewerDetail")
+                : t("workerEnv.browser.livePageAppearsDetail")}
           />
         )}
         {manualControlAvailable && !manualControlEnabled && active ? (
           <button
-            aria-label="Enable manual browser control"
+            aria-label={t("workerEnv.browser.enableManualControlAria")}
             className="we-browser-manual-gate"
             onClick={() => setManualControlWarningOpen(true)}
             type="button"
           >
-            <span><Glyph name="browser" size={14} />Enable manual control</span>
+            <span><Glyph name="browser" size={14} />{t("workerEnv.browser.enableManualControl")}</span>
           </button>
         ) : null}
       </div>
@@ -706,7 +717,7 @@ function ProjectedBrowserSurface({ active, environment, surface }: { active: boo
         onCancel={cancelManualControl}
         onContinue={enableManualControl}
         open={manualControlWarningOpen}
-        title="Manual browser control"
+        title={t("workerEnv.browser.manualControlTitle")}
       />
     </div>
   );
@@ -784,6 +795,7 @@ function nativeBrowserStageFits(element: HTMLElement, bounds: OctopusNativeBrows
 }
 
 function NativeBrowserSurface({ active, environment, surface }: { active: boolean; environment: WorkerEnvironmentProjection; surface: WorkerEnvironmentSurfaceProjection }) {
+  const t = useTranslate();
   const [state, setState] = useState<OctopusNativeBrowserViewerState | null>(null);
   const [error, setError] = useState("");
   const [errorCode, setErrorCode] = useState("");
@@ -871,7 +883,7 @@ function NativeBrowserSurface({ active, environment, surface }: { active: boolea
       const owner = lease.current, next = current.current;
       if (!owner || !next || !activeRef.current || document.hidden || !next.visible || !next.modelActive || next.presentationPhase !== "ready" || next.cursor?.moveSequence !== moveSequence) return;
       void window.octopusTransport?.nativeBrowserCursorArrived({ ...owner, moveSequence, metricsRevision: next.cursor.metricsRevision }).catch(failure => {
-        if (lease.current === owner) setError(`Cursor presentation: ${formatProjectionError(failure)}`);
+        if (lease.current === owner) setError(t("workerEnv.browser.cursorPresentationError", { detail: formatProjectionError(failure) }));
       });
     });
     cursorController.current = controller; cursorFingerprint.current = ""; present();
@@ -882,10 +894,10 @@ function NativeBrowserSurface({ active, environment, surface }: { active: boolea
     setError(""); setErrorCode(""); setPageClosed(false); setState(null); current.current = null; adopted.current = false; presentationProtocol.current = null; acknowledged.current = false; layoutVisible.current = false; layoutMetricsRevision.current = -1;
     present();
     if (!active || environment.lifecycle !== "active") return;
-    if (!available) { setError("Native browser viewing requires the Octopus desktop client."); return; }
-    if (!targetId) { setError("This room has not projected an exact browser target."); return; }
+    if (!available) { setError(t("workerEnv.browser.nativeViewingRequiresDesktop")); return; }
+    if (!targetId) { setError(t("workerEnv.browser.noExactTarget")); return; }
     const element = page.current;
-    if (!element) { setError("The browser presentation stage is unavailable."); return; }
+    if (!element) { setError(t("workerEnv.browser.stageUnavailable")); return; }
     const ownedGuestAvailable = typeof element.getOwnedGuestFrameToken === "function"
       && typeof element.adoptOwnedGuest === "function" && typeof element.releaseOwnedGuest === "function";
     const transport = window.octopusTransport!;
@@ -941,7 +953,7 @@ function NativeBrowserSurface({ active, environment, surface }: { active: boolea
       let releaseFailure: unknown;
       try { await close(); } catch (error) { releaseFailure = error; }
       if (!disposed) {
-        setError(releaseFailure ? `Browser presentation could not be released: ${formatProjectionError(releaseFailure)}` : formatProjectionError(failure));
+        setError(releaseFailure ? t("workerEnv.browser.presentationReleaseFailed", { detail: formatProjectionError(releaseFailure) }) : formatProjectionError(failure));
         setErrorCode(failure && typeof failure === "object" && "code" in failure ? String(failure.code) : "");
         attachment.current = ""; current.current = null; adopted.current = false; setState(null); present();
       }
@@ -1065,24 +1077,24 @@ function NativeBrowserSurface({ active, environment, surface }: { active: boolea
     if (nativeMenu.current) { cancelNativeMenu(); setMenu(false); return; }
     if (!activeRef.current) return;
     const transport = window.octopusTransport;
-    if (!transport?.showClientContextMenu || !transport.cancelClientContextMenu) { setError("Native browser actions are unavailable."); return; }
+    if (!transport?.showClientContextMenu || !transport.cancelClientContextMenu) { setError(t("workerEnv.browser.nativeActionsUnavailable")); return; }
     const next = current.current, connected = next?.connected === true && next.presentationPhase === "ready";
     const writable = connected && !readOnlyRef.current, zoomFactor = next?.zoomFactor ?? 1;
     const downloadsEnabled = next?.engine.capabilities.persistentDownloadHistory === true;
     const choices = [
-      { id: "downloads", label: "Downloads", enabled: downloadsEnabled, select: () => setDownloadRequest(value => value + 1) },
-      { id: "find", label: "Find in page", enabled: connected, accelerator: "CommandOrControl+F", select: openFind },
-      { id: "external", label: "Open in default browser", enabled: isViewerUrl(next?.url ?? ""), select: () => window.open(next?.url, "_blank", "noopener,noreferrer") },
-      { id: "zoom-out", label: "Zoom out", enabled: writable && zoomFactor > 0.5, select: () => { void action({ action: "zoom", params: { zoomFactor: Math.max(0.5, zoomFactor - 0.1) } }); } },
-      { id: "zoom-in", label: "Zoom in", enabled: writable && zoomFactor < 2.5, select: () => { void action({ action: "zoom", params: { zoomFactor: Math.min(2.5, zoomFactor + 0.1) } }); } },
-      { id: "zoom-reset", label: "Reset zoom", enabled: writable, select: () => { void action({ action: "zoom", params: { zoomFactor: 1 } }); } },
-      { id: "details", label: "Browser details", enabled: true, select: () => setDetails(value => !value) },
+      { id: "downloads", label: t("workerEnv.browser.downloads"), enabled: downloadsEnabled, select: () => setDownloadRequest(value => value + 1) },
+      { id: "find", label: t("workerEnv.browser.findInPage"), enabled: connected, accelerator: "CommandOrControl+F", select: openFind },
+      { id: "external", label: t("workerEnv.browser.openInDefaultBrowser"), enabled: isViewerUrl(next?.url ?? ""), select: () => window.open(next?.url, "_blank", "noopener,noreferrer") },
+      { id: "zoom-out", label: t("workerEnv.browser.zoomOut"), enabled: writable && zoomFactor > 0.5, select: () => { void action({ action: "zoom", params: { zoomFactor: Math.max(0.5, zoomFactor - 0.1) } }); } },
+      { id: "zoom-in", label: t("workerEnv.browser.zoomIn"), enabled: writable && zoomFactor < 2.5, select: () => { void action({ action: "zoom", params: { zoomFactor: Math.min(2.5, zoomFactor + 0.1) } }); } },
+      { id: "zoom-reset", label: t("workerEnv.browser.resetZoom"), enabled: writable, select: () => { void action({ action: "zoom", params: { zoomFactor: 1 } }); } },
+      { id: "details", label: t("workerEnv.browser.browserDetails"), enabled: true, select: () => setDetails(value => !value) },
     ];
     const itemsFor = (ids: string[]): OctopusClientContextMenuItem[] => choices.filter(choice => ids.includes(choice.id)).map(({ select: _select, ...item }) => item);
     const items: OctopusClientContextMenuItem[] = [
       ...itemsFor(downloadsEnabled ? ["downloads", "find", "external"] : ["find", "external"]),
       { type: "separator" },
-      { id: "zoom", label: `Zoom (${Math.round(zoomFactor * 100)}%)`, submenu: itemsFor(["zoom-out", "zoom-in", "zoom-reset"]) },
+      { id: "zoom", label: t("workerEnv.browser.zoomPercent", { percent: Math.round(zoomFactor * 100) }), submenu: itemsFor(["zoom-out", "zoom-in", "zoom-reset"]) },
       { type: "separator" }, ...itemsFor(["details"]),
     ];
     const bounds = anchor.getBoundingClientRect(), pending = { requestId: crypto.randomUUID(), signature: browserMenuSignature(), transport };
@@ -1138,15 +1150,15 @@ function NativeBrowserSurface({ active, environment, surface }: { active: boolea
     event.preventDefault(); event.stopPropagation();
     if (key === "l") { address.current?.focus(); address.current?.select(); } else openFind();
   }}>
-    <div className="we-browser-toolbar" role="toolbar" aria-label="Browser navigation">
-      <div className="we-browser-history" role="group" aria-label="Navigation">
-        <BrowserToolbarButton label="Back" glyph="navigateBack" disabled={readOnly || !ready || !state?.canGoBack} onClick={() => { void action({ action: "back" }); }} />
-        <BrowserToolbarButton label="Forward" glyph="navigateBack" reverse disabled={readOnly || !ready || !state?.canGoForward} onClick={() => { void action({ action: "forward" }); }} />
+    <div className="we-browser-toolbar" role="toolbar" aria-label={t("workerEnv.browser.navigationAria")}>
+      <div className="we-browser-history" role="group" aria-label={t("workerEnv.browser.navigationGroupAria")}>
+        <BrowserToolbarButton label={t("workerEnv.browser.back")} glyph="navigateBack" disabled={readOnly || !ready || !state?.canGoBack} onClick={() => { void action({ action: "back" }); }} />
+        <BrowserToolbarButton label={t("workerEnv.browser.forward")} glyph="navigateBack" reverse disabled={readOnly || !ready || !state?.canGoForward} onClick={() => { void action({ action: "forward" }); }} />
         <span className="we-browser-navigation-divider" aria-hidden="true" />
-        <BrowserToolbarButton label={state?.loading ? "Stop loading page" : "Reload page"} glyph={state?.loading ? "close" : "refresh"} disabled={readOnly || !ready} onClick={() => { void action({ action: state?.loading ? "stop" : "reload" }); }} />
+        <BrowserToolbarButton label={state?.loading ? t("workerEnv.browser.stopLoadingPage") : t("workerEnv.browser.reloadPage")} glyph={state?.loading ? "close" : "refresh"} disabled={readOnly || !ready} onClick={() => { void action({ action: state?.loading ? "stop" : "reload" }); }} />
       </div>
       <div className="we-browser-address-slot"><div className="we-browser-address">
-        <input aria-label="Browser address" autoCapitalize="none" autoComplete="off" placeholder="Enter a URL" ref={address} spellCheck={false} type="text" value={draft === "about:blank" ? "" : draft} readOnly={readOnly || !ready}
+        <input aria-label={t("workerEnv.browser.addressAria")} autoCapitalize="none" autoComplete="off" placeholder={t("workerEnv.browser.enterUrl")} ref={address} spellCheck={false} type="text" value={draft === "about:blank" ? "" : draft} readOnly={readOnly || !ready}
           onChange={(event) => setDraft(event.currentTarget.value)} onFocus={(event) => { editing.current = true; event.currentTarget.select(); }}
           onBlur={() => { editing.current = false; setDraft(current.current?.url || dataText(surface.data, "url")); }}
           onKeyDown={(event) => {
@@ -1154,29 +1166,29 @@ function NativeBrowserSurface({ active, environment, surface }: { active: boolea
             if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setDraft(state?.url || dataText(surface.data, "url")); event.currentTarget.blur(); void action({ action: "focus" }); }
             else if (event.key === "Enter") { event.preventDefault(); void navigate(); event.currentTarget.blur(); }
           }} />
-        {isViewerUrl(state?.url ?? "") ? <BrowserToolbarButton label="Open in default browser" glyph="openExternal" onClick={() => window.open(state?.url, "_blank", "noopener,noreferrer")} /> : null}
+        {isViewerUrl(state?.url ?? "") ? <BrowserToolbarButton label={t("workerEnv.browser.openInDefaultBrowser")} glyph="openExternal" onClick={() => window.open(state?.url, "_blank", "noopener,noreferrer")} /> : null}
       </div></div>
-      {state?.engine.capabilities.persistentDownloadHistory ? <div className="we-browser-downloads" title="Downloads"><BrowserDownloads active={active} environment={environment} surface={surface} openRequest={downloadRequest} /></div> : !ready ? <div className="we-browser-actions"><BrowserToolbarButton label="Downloads" glyph="download" disabled /></div> : null}
+      {state?.engine.capabilities.persistentDownloadHistory ? <div className="we-browser-downloads" title={t("workerEnv.browser.downloads")}><BrowserDownloads active={active} environment={environment} surface={surface} openRequest={downloadRequest} /></div> : !ready ? <div className="we-browser-actions"><BrowserToolbarButton label={t("workerEnv.browser.downloads")} glyph="download" disabled /></div> : null}
       <div className="we-browser-actions">
-        <BrowserToolbarButton aria-expanded={menu} aria-haspopup="menu" label="More browser actions" glyph="more" onClick={(event) => { void toggleBrowserMenu(event.currentTarget); }} />
+        <BrowserToolbarButton aria-expanded={menu} aria-haspopup="menu" label={t("workerEnv.browser.moreActions")} glyph="more" onClick={(event) => { void toggleBrowserMenu(event.currentTarget); }} />
       </div>
       <span aria-hidden="true" className={`we-browser-loading${opening || state?.loading ? " is-visible" : ""}`}><i /></span>
     </div>
     {ready && readOnly ? <div className="we-browser-status" role="status">
-      <span><Glyph name="lock" size={13} />Read-only browser</span>
+      <span><Glyph name="lock" size={13} />{t("workerEnv.browser.readOnlyBrowser")}</span>
     </div> : null}
-    {details ? <details className="we-browser-details we-browser-details-panel" open onToggle={(event) => { if (!event.currentTarget.open) setDetails(false); }}><summary>Technical details</summary><dl>
-        <dt>Task</dt><dd>{environment.runId}</dd><dt>Room</dt><dd>{environment.id}</dd><dt>Target</dt><dd>{targetId}</dd>
-        <dt>Input</dt><dd>Your page interactions are outside the artifact log. Worker tools remain independent.</dd>
-        {state ? <><dt>Browser</dt><dd>{state.engine.mode === "standard" ? "Standard Chromium" : "Owned Chromium"}</dd><dt>Capabilities</dt><dd>{state.engine.limits.join(" ")}</dd></> : null}
-        {activity ? <><dt>Tool</dt><dd>{activity.tool} · {activity.status} · movement {activity.sequence}</dd></> : null}
-        {previewError ? <><dt>Preview</dt><dd>{previewError}</dd></> : null}
+    {details ? <details className="we-browser-details we-browser-details-panel" open onToggle={(event) => { if (!event.currentTarget.open) setDetails(false); }}><summary>{t("workerEnv.browser.technicalDetails")}</summary><dl>
+        <dt>{t("workerEnv.browser.taskLabel")}</dt><dd>{environment.runId}</dd><dt>{t("workerEnv.browser.roomLabel")}</dt><dd>{environment.id}</dd><dt>{t("workerEnv.browser.targetLabel")}</dt><dd>{targetId}</dd>
+        <dt>{t("workerEnv.browser.inputLabel")}</dt><dd>{t("workerEnv.browser.pageInteractionsOutsideLog")}</dd>
+        {state ? <><dt>{t("workerEnv.browser.browserLabel")}</dt><dd>{state.engine.mode === "standard" ? t("workerEnv.browser.standardChromium") : t("workerEnv.browser.ownedChromium")}</dd><dt>{t("workerEnv.browser.capabilitiesLabel")}</dt><dd>{state.engine.limits.join(" ")}</dd></> : null}
+        {activity ? <><dt>{t("workerEnv.browser.toolLabel")}</dt><dd>{t("workerEnv.browser.toolStatusMovement", { tool: activity.tool, status: activity.status, sequence: activity.sequence })}</dd></> : null}
+        {previewError ? <><dt>{t("workerEnv.browser.previewLabel")}</dt><dd>{previewError}</dd></> : null}
       </dl></details> : null}
-    {error && ready ? <div className="we-browser-control-error" role="alert"><span>Couldn’t complete that browser action.</span><details className="we-browser-details"><summary>Technical details</summary><p>{error}</p></details><button onClick={() => setError("")} type="button">Dismiss</button></div> : null}
+    {error && ready ? <div className="we-browser-control-error" role="alert"><span>{t("workerEnv.browser.actionFailed")}</span><details className="we-browser-details"><summary>{t("workerEnv.browser.technicalDetails")}</summary><p>{error}</p></details><button onClick={() => setError("")} type="button">{t("workerEnv.browser.dismiss")}</button></div> : null}
     <div className={`we-browser-body${state?.engine.capabilities.nativeView ? " has-native-view" : ""}`}>
       {find ? <form className="we-browser-find" onSubmit={(event) => { event.preventDefault(); findPage(); }}>
         <Glyph name="search" size={14} />
-        <input aria-label="Find in page" placeholder="Find" ref={findInput} value={query} maxLength={10000}
+        <input aria-label={t("workerEnv.browser.findInPage")} placeholder={t("workerEnv.browser.findPlaceholder")} ref={findInput} value={query} maxLength={10000}
           onChange={(event) => {
             const value = event.currentTarget.value;
             setQuery(value);
@@ -1191,21 +1203,21 @@ function NativeBrowserSurface({ active, environment, surface }: { active: boolea
             }
           }} />
         <span>{state?.findMatches !== undefined ? `${state.findActiveOrdinal ?? 0} / ${state.findMatches}` : ""}</span>
-        <button aria-label="Previous match" disabled={!query} onClick={() => findPage(true)} type="button"><Glyph name="chevronUp" size={14} /></button>
-        <button aria-label="Next match" disabled={!query} onClick={() => findPage()} type="button"><Glyph name="chevronDown" size={14} /></button>
-        <button aria-label="Close find" onClick={closeFind} type="button"><Glyph name="close" size={13} /></button>
+        <button aria-label={t("workerEnv.browser.previousMatch")} disabled={!query} onClick={() => findPage(true)} type="button"><Glyph name="chevronUp" size={14} /></button>
+        <button aria-label={t("workerEnv.browser.nextMatch")} disabled={!query} onClick={() => findPage()} type="button"><Glyph name="chevronDown" size={14} /></button>
+        <button aria-label={t("workerEnv.browser.closeFind")} onClick={closeFind} type="button"><Glyph name="close" size={13} /></button>
       </form> : null}
-      <div className="we-native-browser-viewport" ref={viewport} aria-label="Native browser page">
-        {createElement("webview", { ref: page, className: "we-native-browser-guest", "aria-label": "Browser page" })}
+      <div className="we-native-browser-viewport" ref={viewport} aria-label={t("workerEnv.browser.nativePageAria")}>
+        {createElement("webview", { ref: page, className: "we-native-browser-guest", "aria-label": t("workerEnv.browser.pageAria") })}
         <div className="we-native-browser-cursor" ref={cursorLayer} aria-hidden="true" />
         {!ready ? <BrowserConnectionState
-          title={pageClosed ? "Browser page closed" : opening ? "Connecting to browser…" : errorCode === "host_unavailable" ? "Browser session disconnected" : state?.connected ? "Preparing browser…" : "Browser unavailable"}
-          description={opening || state?.connected ? "The page will appear here when the connection is ready."
-            : pageClosed ? "This browser page was closed and can no longer be used."
-            : errorCode === "host_unavailable" ? "The previous browser session is no longer connected. Ask Octopus to open a new browser page in this task to continue."
-            : environment.lifecycle !== "active" ? "This task’s browser is no longer active. Ask Octopus to open a new browser page to continue."
-            : !available ? "Open this task in the Octopus desktop app to view its browser."
-            : "This page couldn’t connect. Try again, or ask Octopus to open a new browser page in this task."}
+          title={pageClosed ? t("workerEnv.browser.pageClosed") : opening ? t("workerEnv.browser.connectingEllipsis") : errorCode === "host_unavailable" ? t("workerEnv.browser.sessionDisconnected") : state?.connected ? t("workerEnv.browser.preparingEllipsis") : t("workerEnv.browser.unavailable")}
+          description={opening || state?.connected ? t("workerEnv.browser.pageWillAppear")
+            : pageClosed ? t("workerEnv.browser.pageClosedDescription")
+            : errorCode === "host_unavailable" ? t("workerEnv.browser.previousSessionDescription")
+            : environment.lifecycle !== "active" ? t("workerEnv.browser.taskBrowserInactive")
+            : !available ? t("workerEnv.browser.openInDesktop")
+            : t("workerEnv.browser.couldNotConnect")}
           onRetry={!pageClosed && !opening && !state?.connected && errorCode !== "host_unavailable" && available && !!targetId && environment.lifecycle === "active" ? () => setRetry(value => value + 1) : undefined}>
           {error ? <p>{error}</p> : null}
         </BrowserConnectionState> : null}
@@ -1215,17 +1227,18 @@ function NativeBrowserSurface({ active, environment, surface }: { active: boolea
 }
 
 function BrowserLoadError({ detail, onReload, url }: { detail: string; onReload: (() => void) | null; url: string }) {
-  let host = "This page";
+  const t = useTranslate();
+  let host = t("workerEnv.browser.thisPage");
   try {
     host = new URL(url).hostname || host;
   } catch {}
   return (
     <section className="we-browser-load-error" role="alert">
       <Glyph name="browser" size={22} />
-      <h2>This site can&apos;t be reached</h2>
-      <p><strong>{host}</strong> could not be loaded.</p>
+      <h2>{t("workerEnv.browser.siteUnreachable")}</h2>
+      <p>{t("workerEnv.browser.hostLoadFailed", { host })}</p>
       <small>{detail}</small>
-      {onReload ? <OcButton leadingIcon="refresh" onClick={onReload} size="sm" variant="primary">Reload</OcButton> : null}
+      {onReload ? <OcButton leadingIcon="refresh" onClick={onReload} size="sm" variant="primary">{t("workerEnv.browser.reload")}</OcButton> : null}
     </section>
   );
 }
@@ -1237,6 +1250,7 @@ function CdpBrowserViewer({ frame, interactionEnabled, onAction, onPainted, sess
   onPainted: (painted: boolean) => void;
   sessionId: string;
 }) {
+  const t = useTranslate();
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const paintedMetadataRef = useRef<OctopusCdpViewerFrameMetadata | null>(null);
@@ -1281,7 +1295,7 @@ function CdpBrowserViewer({ frame, interactionEnabled, onAction, onPainted, sess
     paintedMetadataRef.current = null;
     setPainted(false);
     onPainted(false);
-    setPaintError(context ? "" : "Browser frames cannot be painted in this client.");
+    setPaintError(context ? "" : t("workerEnv.browser.framesNotPaintable"));
     async function paintNext() {
       if (disposed || decoding || !pending || !canvas || !context) return;
       const next = pending;
@@ -1304,7 +1318,7 @@ function CdpBrowserViewer({ frame, interactionEnabled, onAction, onPainted, sess
         paintedMetadataRef.current = null;
         setPainted(false);
         onPainted(false);
-        setPaintError("The browser frame could not be decoded. Waiting for a valid frame.");
+        setPaintError(t("workerEnv.browser.frameDecodeFailed"));
       } finally {
         decoding = false;
         if (!disposed && pending) void paintNext();
@@ -1354,7 +1368,7 @@ function CdpBrowserViewer({ frame, interactionEnabled, onAction, onPainted, sess
 
   return (
     <div
-      aria-label="Live Worker Environment browser"
+      aria-label={t("workerEnv.browser.liveWorkerEnvironmentBrowserAria")}
       className="we-cdp-viewer"
       onContextMenu={(event) => event.preventDefault()}
       onKeyDown={(event) => {
@@ -1440,8 +1454,8 @@ function CdpBrowserViewer({ frame, interactionEnabled, onAction, onPainted, sess
       role="application"
       tabIndex={interactionEnabled ? 0 : -1}
     >
-      <canvas aria-label="Live browser page" hidden={!painted} ref={canvasRef} />
-      {paintError ? <span className="we-browser-frame-error" role="alert">{paintError}</span> : !painted ? <span role="status">Waiting for the first browser frame…</span> : null}
+      <canvas aria-label={t("workerEnv.browser.liveBrowserPageAria")} hidden={!painted} ref={canvasRef} />
+      {paintError ? <span className="we-browser-frame-error" role="alert">{paintError}</span> : !painted ? <span role="status">{t("workerEnv.browser.waitingForFirstFrame")}</span> : null}
     </div>
   );
 }
@@ -1479,7 +1493,7 @@ export function FixtureBrowserDocument({ page }: { page: BrowserFixturePage }) {
   );
 }
 
-function browserFixturePages(surface?: WorkerEnvironmentSurfaceProjection): BrowserFixturePage[] {
+function browserFixturePages(surface: WorkerEnvironmentSurfaceProjection | undefined, t: Translate): BrowserFixturePage[] {
   if (!surface) return [];
   const pages = Array.isArray(surface.data.pages) ? surface.data.pages : [];
   const admitted = pages.flatMap((value) => {
@@ -1490,19 +1504,19 @@ function browserFixturePages(surface?: WorkerEnvironmentSurfaceProjection): Brow
     return [{
       url,
       title: typeof record.title === "string" && record.title.trim() ? record.title.trim() : surface.label,
-      heading: typeof record.heading === "string" && record.heading.trim() ? record.heading.trim() : "Worker Environment browser",
-      body: typeof record.body === "string" && record.body.trim() ? record.body.trim() : "Isolated Test browser surface.",
+      heading: typeof record.heading === "string" && record.heading.trim() ? record.heading.trim() : t("workerEnv.browser.workerEnvironmentBrowser"),
+      body: typeof record.body === "string" && record.body.trim() ? record.body.trim() : t("workerEnv.browser.isolatedTestBrowserBody"),
     }];
   });
   return admitted.length ? admitted : [browserPageFromSurface(surface)];
 }
 
-export function browserPageFromSurface(surface?: WorkerEnvironmentSurfaceProjection): BrowserFixturePage {
+export function browserPageFromSurface(surface?: WorkerEnvironmentSurfaceProjection, t: Translate = englishCatalog): BrowserFixturePage {
   return {
     url: surface ? dataText(surface.data, "url") : "",
-    title: surface ? dataText(surface.data, "title") || surface.label : "Browser",
-    heading: surface ? dataText(surface.data, "heading") || "Worker Environment browser" : "Worker Environment browser",
-    body: surface ? dataText(surface.data, "body") || dataText(surface.data, "detail") || "Projected browser evidence." : "Projected browser evidence.",
+    title: surface ? dataText(surface.data, "title") || surface.label : t("workerEnv.browser.browserLabel"),
+    heading: surface ? dataText(surface.data, "heading") || t("workerEnv.browser.workerEnvironmentBrowser") : t("workerEnv.browser.workerEnvironmentBrowser"),
+    body: surface ? dataText(surface.data, "body") || dataText(surface.data, "detail") || t("workerEnv.browser.projectedBrowserEvidence") : t("workerEnv.browser.projectedBrowserEvidence"),
   };
 }
 

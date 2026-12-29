@@ -9,13 +9,36 @@ const ts = require("typescript");
 const { createClientContextMenuHost } = require("../electron/clientContextMenu.cjs");
 const app = path.resolve(__dirname, "..");
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+let englishCatalog = null;
+function englishCatalogModule() {
+  if (englishCatalog) return englishCatalog;
+  const filename = path.join(app, "src/i18n/catalog.ts");
+  const output = ts.transpileModule(readFileSync(filename, "utf8"), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const module = { exports: {} };
+  new Function("exports", "require", "module", output)(module.exports, require, module);
+  englishCatalog = module.exports;
+  return englishCatalog;
+}
+function englishI18nStub() {
+  const format = (key, params) => {
+    const template = englishCatalogModule().catalogs.en[key];
+    if (!template) return key;
+    if (!params) return template;
+    return template.replace(/\{(\w+)\}/g, (match, name) => (Object.hasOwn(params, name) ? String(params[name]) : match));
+  };
+  return { useTranslate: () => format, useI18n: () => ({ locale: "en", t: format }) };
+}
+
 function load(file, mocks = {}) {
   const filename = path.join(app, file), module = { exports: {} }, localRequire = createRequire(filename);
   const compiled = ts.transpileModule(readFileSync(filename, "utf8"), { fileName: filename, reportDiagnostics: true, compilerOptions: {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX,
   } });
   assert.deepEqual(compiled.diagnostics, []);
-  Function("require", "module", "exports", compiled.outputText)((id) => Object.hasOwn(mocks, id) ? mocks[id] : localRequire(id), module, module.exports);
+  Function("require", "module", "exports", compiled.outputText)((id) => Object.hasOwn(mocks, id) ? mocks[id]
+    : id.endsWith("i18n/I18nProvider") ? englishI18nStub()
+    : id.endsWith("i18n/catalog") ? englishCatalogModule()
+    : localRequire(id), module, module.exports);
   return module.exports;
 }
 function fixture() {

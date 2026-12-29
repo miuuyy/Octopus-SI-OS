@@ -1,4 +1,5 @@
 import { Fragment, useSyncExternalStore, type ReactNode } from "react";
+import { useTranslate } from "../../i18n/I18nProvider";
 import type { ChatRun } from "../../chatRuns";
 import { dispatchClientCommand } from "../../clientActions";
 import { OcPopover } from "../../design-system/components";
@@ -45,6 +46,7 @@ export function ChatThreadHeader({
   onPinnedContextOpenChange,
   onSummaryOpenChange,
 }: Props) {
+  const t = useTranslate();
   const compactTab = useWorkspaceCompactTab();
   const shortcuts = useKeyboardShortcuts(accessProfile);
   const taskOrganization = useClientTaskOrganization(accessProfile);
@@ -54,7 +56,7 @@ export function ChatThreadHeader({
     () => false,
   );
   const resolvedSecondaryPaneOpen = secondaryPaneOpen ?? shellSecondaryPaneOpen;
-  const splitLabel = resolvedSecondaryPaneOpen ? "Close secondary pane" : "Open secondary pane";
+  const splitLabel = resolvedSecondaryPaneOpen ? t("shell.pane.closeSecondary") : t("shell.pane.openSecondary");
   const activeTitle = activeRun ? clientTaskTitle(activeRun.runId, activeRun.title, taskOrganization) : "";
   return (
     <header
@@ -118,7 +120,7 @@ export function ChatThreadHeader({
           <div className="chat-thread-header-action-slot no-drag pointer-events-auto flex shrink-0 items-center gap-px">
             <ShellTooltip asChild label={splitLabel} shortcut={formatKeyboardShortcuts(shortcuts.toggle_split ?? [])}>
               <button
-                aria-label="Toggle secondary pane"
+                aria-label={t("chat.thread.toggleSecondaryPane")}
                 aria-pressed={resolvedSecondaryPaneOpen}
                 className="app-titlebar-action no-drag"
                 data-state={resolvedSecondaryPaneOpen ? "open" : "closed"}
@@ -159,7 +161,8 @@ export function ChatThreadHeaderActions({
   | "onPinnedContextOpenChange"
   | "onSummaryOpenChange"
 >) {
-  const summaryLabel = summaryDisplayMode === "overlay" ? "Toggle summary" : "Toggle pinned summary";
+  const t = useTranslate();
+  const summaryLabel = summaryDisplayMode === "overlay" ? t("chat.thread.toggleSummary") : t("chat.thread.togglePinnedSummary");
   const summaryTrigger = activeRun ? (
     <ShellTooltip asChild disabled={summaryOpen} label={summaryLabel}>
       <button
@@ -180,11 +183,11 @@ export function ChatThreadHeaderActions({
     <Fragment>
       {activeRun?.clientSurfaceRole === "task" ? (
         <div className="chat-thread-header-action-slot no-drag pointer-events-auto flex shrink-0 items-center gap-px">
-          <ShellTooltip asChild label="Task actions">
+          <ShellTooltip asChild label={t("chat.thread.taskActions")}>
             <button
               aria-expanded={false}
               aria-haspopup="menu"
-              aria-label="Task actions"
+              aria-label={t("chat.thread.taskActions")}
               className="app-titlebar-action no-drag"
               data-task-actions-run-id={activeRun.runId}
               onClick={(event) => dispatchOpenClientTaskActionsMenu(activeRun.runId, event.currentTarget)}
@@ -202,9 +205,9 @@ export function ChatThreadHeaderActions({
       ) : null}
       {pinnedContextCount > 0 ? (
         <div className="chat-thread-header-action-slot no-drag pointer-events-auto flex shrink-0 items-center gap-px">
-          <ShellTooltip asChild label={`${pinnedContextCount} pinned context ${pinnedContextCount === 1 ? "item" : "items"}`}>
+          <ShellTooltip asChild label={t(pinnedContextCount === 1 ? "chat.thread.pinnedContext_one" : "chat.thread.pinnedContext_other", { count: pinnedContextCount })}>
             <button
-              aria-label={pinnedContextOpen ? "Close pinned context" : "Open pinned context"}
+              aria-label={pinnedContextOpen ? t("chat.thread.closePinned") : t("chat.thread.openPinned")}
               aria-pressed={pinnedContextOpen}
               className="app-titlebar-action no-drag"
               data-state={pinnedContextOpen ? "open" : "closed"}
@@ -223,7 +226,7 @@ export function ChatThreadHeaderActions({
               align="end"
               anchor={summaryTrigger}
               className="task-summary-popover"
-              label="Task summary"
+              label={t("chat.thread.taskSummary")}
               onDismiss={() => onSummaryOpenChange(false)}
               open={summaryOpen}
               panelClassName="task-summary-popover-panel"
